@@ -1,4 +1,4 @@
-"""Bộ máy edit video tự động của Studio Edit Video (Team Hoa Vinh).
+"""Bộ máy edit video tự động của Hoa Vinh Edit Video (Team Hoa Vinh).
 
 Quy trình: tải thư mục Drive -> nhận diện voice gốc / cảnh trám -> Whisper nghe lời
 -> cắt khoảng lặng + từ đệm -> ghép cảnh trám -> chỉnh màu, phụ đề, chữ nhấn,

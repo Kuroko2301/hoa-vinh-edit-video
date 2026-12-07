@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#6b2731">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Studio Edit Video · Team Hoa Vinh</title>
+<title>Hoa Vinh Edit Video</title>
 <style>
   :root{
     --bg:#141012; --card:#1e1719; --card2:#251c1e; --line:#3a2c2f; --text:#f3ebe6; --muted:#b9aaa4;
@@ -20,10 +20,15 @@
   .hero{background:var(--maroon);height:230px;position:absolute;left:0;right:0;top:0;z-index:0}
   .wrap{position:relative;z-index:1;max-width:520px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 16px 40px}
   header{display:flex;align-items:center;gap:14px;margin:6px 4px 22px}
-  .logo{width:62px;height:62px;border-radius:50%;border:2.5px solid var(--gold);display:grid;place-items:center;
-    color:var(--gold);font-weight:800;font-size:22px;flex:none}
-  header h1{margin:0;font-size:27px;letter-spacing:.2px}
-  header p{margin:3px 0 0;color:#f0c9a8;font-size:15px}
+  .logo{width:66px;height:66px;border-radius:50%;border:2.5px solid var(--gold);display:grid;place-items:center;
+    color:var(--gold);font-weight:800;font-size:22px;flex:none;overflow:hidden;position:relative;background:#5a1f28;
+    box-shadow:0 0 0 4px rgba(232,193,90,.15),0 6px 18px rgba(0,0,0,.35)}
+  .logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+  header h1{margin:0;line-height:1.02;display:flex;flex-direction:column}
+  header h1 .b1{font-size:28px;font-weight:800;letter-spacing:.3px;color:#fff}
+  header h1 .b2{font-size:21px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;
+    background:linear-gradient(90deg,#f6d77a,#e8c15a 45%,#f0a868);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:3px}
+  header p{margin:6px 0 0;color:#f0c9a8;font-size:13.5px;letter-spacing:.3px;opacity:.9}
   .bell{margin-left:auto;width:62px;height:62px;border-radius:16px;border:1.5px solid #a2505d;background:#843341;
     display:grid;place-items:center;color:#fff;cursor:pointer;flex:none}
   .bell.on{background:#9b3a4a;border-color:var(--gold)}
@@ -130,8 +135,8 @@
 <div class="hero"></div>
 <div class="wrap">
   <header>
-    <div class="logo">HV</div>
-    <div><h1>Studio Edit Video</h1><p>Team Hoa Vinh · AI dựng video tự động</p></div>
+    <div class="logo"><img src="logo.png" alt="" onerror="this.remove()"><span>HV</span></div>
+    <div class="brand"><h1><span class="b1">Hoa Vinh</span><span class="b2">Edit Video</span></h1><p>✦ AI dựng video tự động</p></div>
     <button class="bell" id="bell" title="Báo khi video xong">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
     </button>
@@ -562,7 +567,7 @@ $('#bell').onclick = async ()=>{
 function notify(msg){
   toast(msg);
   if(LS.get('notify',false) && 'Notification' in window && Notification.permission==='granted'){
-    try{ new Notification('Studio Edit Video', {body: msg}); }catch(e){}
+    try{ new Notification('Hoa Vinh Edit Video', {body: msg}); }catch(e){}
   }
 }
 

@@ -78,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view videos >/dev/null 2>&1 || \
-            gh release create videos --title "Video đã edit" --notes "Video do Studio Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
+            gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
           gh release upload videos "work/${JOB_ID}.mp4" --clobber
           # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
           cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)

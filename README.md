@@ -1,4 +1,4 @@
-# Studio Edit Video · Team Hoa Vinh
+# Hoa Vinh Edit Video · Team Hoa Vinh
 
 Web edit video dọc tự động, chạy miễn phí:
 

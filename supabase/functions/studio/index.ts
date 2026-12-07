@@ -1,4 +1,4 @@
-// Máy chủ nhỏ của Studio Edit Video: kiểm tra đăng nhập + vai trò,
+// Máy chủ nhỏ của Hoa Vinh Edit Video: kiểm tra đăng nhập + vai trò,
 // giữ kín mã GitHub, gọi máy edit (GitHub Actions) thay cho người dùng.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
