@@ -64,7 +64,6 @@
   .x{font-size:16px;color:#9d8f8c}
   .add{margin-top:12px;background:#2a1f1c;border:1.5px solid var(--line);color:var(--pink);font-weight:700;font-size:17px;
     border-radius:16px;padding:14px 18px;cursor:pointer}
-  .restore{background:none;border:0;color:var(--muted);text-decoration:underline;font-size:13px;margin-top:8px;cursor:pointer}
   .go{width:100%;border:0;border-radius:22px;padding:22px;font-size:21px;font-weight:800;cursor:pointer;
     background:linear-gradient(135deg,#b63f55,#7a2c37);color:#fff;display:flex;gap:12px;justify-content:center;align-items:center;
     box-shadow:0 10px 30px rgba(182,63,85,.35)}
@@ -178,8 +177,7 @@
     <p class="def">Mặc định: <b id="defname">—</b></p>
     <div class="chips" id="chips"></div>
     <button class="add" id="addbtn">+ Thêm skill khác</button>
-    <input type="file" id="zip" accept=".zip,application/zip" multiple hidden>
-    <div><button class="restore" id="restore" hidden>Hiện lại skill mẫu đã ẩn</button></div>
+    <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden>
     <p class="hint">Thêm skill bằng <b>tệp ZIP</b> từ điện thoại, tên skill lấy theo tên tệp. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
   </section>
 
@@ -350,7 +348,7 @@ function db(){return new Promise((res,rej)=>{const r=indexedDB.open('hv-studio',
   r.onupgradeneeded=()=>r.result.createObjectStore('skills',{keyPath:'id'});
   r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function dbAll(){const d=await db();return new Promise(res=>{const q=d.transaction('skills').objectStore('skills').getAll();q.onsuccess=()=>res(q.result||[])})}
-async function dbPut(o){const d=await db();return new Promise(res=>{const t=d.transaction('skills','readwrite');t.objectStore('skills').put(o);t.oncomplete=res})}
+async function dbPut(o){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('skills','readwrite');t.objectStore('skills').put(o);t.oncomplete=res;t.onerror=()=>rej(t.error||new Error('Không lưu được'));t.onabort=()=>rej(t.error||new Error('Không lưu được'))})}
 async function dbDel(id){const d=await db();return new Promise(res=>{const t=d.transaction('skills','readwrite');t.objectStore('skills').delete(id);t.oncomplete=res})}
 
 async function loadSkills(){
@@ -363,7 +361,6 @@ async function loadSkills(){
   if(def) selected.add(def); // mở web: skill mặc định luôn được chọn sẵn
   selected = new Set([...selected].filter(id=>skills.find(s=>s.id===id)));
   LS.set('selected',[...selected]);
-  $('#restore').hidden = hidden.length===0;
   render();
 }
 function render(){
@@ -391,17 +388,27 @@ function render(){
 }
 $('#addbtn').onclick = ()=>$('#zip').click();
 $('#zip').onchange = async e=>{
-  for(const f of e.target.files){
-    if(!/\.zip$/i.test(f.name)){ toast('Chỉ nhận tệp .zip'); continue; }
-    if(f.size > 20*1024*1024){ toast('Tệp skill quá lớn (tối đa 20MB)'); continue; }
-    const id = 'z:'+Date.now()+Math.random().toString(36).slice(2,6);
-    const name = f.name.replace(/\.zip$/i,'').replace(/[_]+/g,' ').trim();
-    await dbPut({id, name, blob: f});
-    selected.add(id);
+  const files = [...e.target.files]; e.target.value='';
+  let added = 0, bad = [];
+  for(const f of files){
+    try{
+      if(f.size > 20*1024*1024){ bad.push((f.name||'tệp')+' (quá 20MB)'); continue; }
+      const buf = await f.arrayBuffer();               // đọc hẳn vào bộ nhớ (Android hay mất tệp gốc)
+      const h = new Uint8Array(buf.slice(0,4));
+      if(!(h[0]===0x50 && h[1]===0x4B)){ bad.push((f.name||'tệp')+' (không phải ZIP)'); continue; }
+      const id = 'z:'+Date.now()+Math.random().toString(36).slice(2,6);
+      const name = (f.name||'Skill mới').replace(/\.zip$/i,'').replace(/[_]+/g,' ').trim() || 'Skill mới';
+      await dbPut({id, name, blob: new Blob([buf], {type:'application/zip'})});
+      selected.add(id); added++;
+    }catch(err){ bad.push((f.name||'tệp')+' ('+(err.message||'lỗi')+')'); }
   }
-  LS.set('selected',[...selected]); e.target.value=''; await loadSkills(); toast('Đã thêm skill ✨');
+  LS.set('selected',[...selected]);
+  await loadSkills();
+  if(added && !bad.length) toast(added>1 ? 'Đã thêm '+added+' skill ✨' : 'Đã thêm skill ✨');
+  else if(added) toast('Đã thêm '+added+' skill. Bỏ qua: '+bad.join(', '));
+  else toast('Chưa thêm được: '+bad.join(', '));
+  $('#chips').lastElementChild?.scrollIntoView({behavior:'smooth', block:'center'});
 };
-$('#restore').onclick = ()=>{ LS.set('hidden',[]); loadSkills(); };
 
 // ---------- link + nút ----------
 const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/(drive\/(u\/\d+\/)?folders\/|file\/d\/|open\?id=|drive\/.*folders\/)[\w-]+/;
