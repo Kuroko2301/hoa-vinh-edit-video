@@ -57,7 +57,7 @@ jobs:
       - name: "Chuẩn bị: cài ffmpeg và thư viện"
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg libgl1 libglib2.0-0 > /dev/null
           pip install -q -r requirements.txt
 
       - name: "Chuẩn bị: skill đã lưu"
@@ -83,10 +83,10 @@ jobs:
       - name: "3. Cắt khoảng lặng và từ đệm"
         run: python run_job.py cut
 
-      - name: "4. Ghép cảnh trám"
+      - name: "4. Che số nhà và ghép cảnh trám"
         run: python run_job.py broll
 
-      - name: "5. Chỉnh màu, phụ đề, chữ nhấn và xuất"
+      - name: "5. Chỉnh màu, chữ, bản đồ, khung giá, SFX và xuất"
         run: python run_job.py render
 
       - name: "6. Lưu video thành phẩm"

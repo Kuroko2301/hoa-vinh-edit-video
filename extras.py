@@ -1,0 +1,590 @@
+"""Phần thêm của Hoa Vinh Edit Video, bật/tắt bằng skill.json:
+
+- mask:      che số nhà, biển số, số điện thoại (dò chữ số bằng OCR rồi làm mờ) + vùng che tay
+- price_box: khung giá hiện vài giây lúc người review đọc giá
+- spec_card: thẻ thông số (ngang x dài, tầng, phòng ngủ, diện tích...)
+- map:       bản đồ OpenStreetMap có ghim, lấy theo tên đường + quận người review nói
+- sfx:       âm thanh hiệu ứng lấy từ skill ZIP, tự đặt ở tiêu đề / chữ nhấn / B-roll / giá / form
+"""
+import io
+import json
+import math
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+
+UA = "HoaVinhEditVideo/1.0 (+https://github.com/Kuroko2301/hoa-vinh-edit-video)"
+
+
+# ================================================================ chung ====
+def hexc(h, a=255):
+    h = (h or "#FFFFFF").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a)
+
+
+def find_font(dirs, prefer=("BeVietnamPro-Black.ttf", "BeVietnamPro_900Black.ttf")):
+    """Tìm font theo tên tệp, hoặc theo đoạn tên (vd 'InterDisplay-Black')."""
+    prefer = [p for p in ([prefer] if isinstance(prefer, str) else prefer) if p]
+    files = []
+    for d in dirs or []:
+        if os.path.isdir(d):
+            for r, _, fs in os.walk(d):
+                files += [os.path.join(r, f) for f in fs if f.lower().endswith((".ttf", ".otf"))]
+    for p in prefer:
+        for f in files:
+            if os.path.basename(f).lower() == p.lower():
+                return f
+        key = re.sub(r"[\s_\-]", "", p.lower()).replace(".ttf", "").replace(".otf", "")
+        for f in files:
+            if key and key in re.sub(r"[\s_\-]", "", os.path.basename(f).lower()):
+                return f
+    for f in files:
+        if "black" in f.lower():
+            return f
+    return files[0] if files else None
+
+
+def pil_font(path, size):
+    from PIL import ImageFont
+    try:
+        return ImageFont.truetype(path, size) if path else ImageFont.load_default()
+    except Exception:  # noqa: BLE001
+        return ImageFont.load_default()
+
+
+def fit_font(path, text, size, max_w):
+    f = pil_font(path, size)
+    while size > 20 and f.getlength(text) > max_w:
+        size -= 4
+        f = pil_font(path, size)
+    return f
+
+
+def strip_kind(text):
+    return re.sub(r"^(Đường|Phố|Quận|Huyện|Phường|Hướng)\s+", "", text or "").strip()
+
+
+def last_of(highlights, kind, before=None):
+    xs = [h for h in highlights if h["kind"] == kind and (before is None or h["t"] < before)]
+    return xs[-1] if xs else None
+
+
+def fit_gap(t0, L, busy, min_len=1.4):
+    """Dời / rút ngắn khoảng [t0, t0+L] để không chồng lên khung khác đang hiện."""
+    for b0, b1 in sorted(busy):
+        if b0 <= t0 < b1:
+            t0 = b1 + 0.1
+        elif t0 < b0 < t0 + L:
+            if b0 - 0.1 - t0 >= min_len:
+                L = b0 - 0.1 - t0
+            else:
+                t0 = b1 + 0.1
+    return t0, L
+
+
+def first_of(highlights, kinds, after=0.0, before=None):
+    for h in highlights:
+        if h["kind"] in kinds and h["t"] >= after and (before is None or h["t"] < before):
+            return h
+    return None
+
+
+def resolve(cfg_section, key, dirs):
+    """Đổi tên tệp trong skill.json (vd 'sfx/pop.mp3') thành đường dẫn thật."""
+    v = (cfg_section or {}).get(key) if isinstance(cfg_section, dict) else cfg_section
+    return resolve_path(v, dirs)
+
+
+def resolve_path(v, dirs):
+    if not v:
+        return ""
+    if os.path.isabs(v) and os.path.exists(v):
+        return v
+    for d in dirs or []:
+        p = os.path.join(d, v)
+        if os.path.exists(p):
+            return p
+    base = os.path.basename(v).lower()
+    for d in dirs or []:
+        for r, _, fs in os.walk(d):
+            for f in fs:
+                if f.lower() == base:
+                    return os.path.join(r, f)
+    return ""
+
+
+# ============================================================ che số ======
+_OCR = None
+
+
+def _ocr():
+    global _OCR
+    if _OCR is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR = RapidOCR()
+    return _OCR
+
+
+def sensitive(txt, min_digits=2):
+    """Chữ có phải số nhà / biển số / số điện thoại không."""
+    t = re.sub(r"\s+", "", txt or "")
+    d = sum(c.isdigit() for c in t)
+    if d < min_digits:
+        return False
+    ok = sum(c.isdigit() or c in "-./,:" or (c.isalpha() and c.isupper()) for c in t)
+    return ok / max(1, len(t)) >= 0.6
+
+
+def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
+    """Dò vùng chữ số trên 1 khung hình (chia đôi trên/dưới cho OCR nhìn rõ chữ nhỏ)."""
+    H, W = img_bgr.shape[:2]
+    out = []
+    parts = [(0, img_bgr)] if H <= W * 1.2 else [(0, img_bgr[: H // 2 + 60]), (H // 2 - 60, img_bgr[H // 2 - 60:])]
+    for oy, part in parts:
+        try:
+            res, _ = _ocr()(part)
+        except Exception:  # noqa: BLE001
+            res = None
+        for item in res or []:
+            box, txt, conf = item[0], item[1], float(item[2])
+            if conf < min_conf or not sensitive(txt, min_digits):
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] + oy for p in box]
+            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+            bw, bh = x1 - x0, y1 - y0
+            px, py = bw * pad + 6, bh * pad + 6
+            out.append([max(0, int(x0 - px)), max(0, int(y0 - py)),
+                        min(W, int(x1 + px)), min(H, int(y1 + py)), txt])
+    return out
+
+
+def blur_boxes(img, boxes):
+    import cv2
+    H, W = img.shape[:2]
+    for b in boxes:
+        x0, y0, x1, y1 = [int(v) for v in b[:4]]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        roi = img[y0:y1, x0:x1]
+        k = max(15, (min(x1 - x0, y1 - y0) // 2) | 1)
+        small = cv2.resize(roi, (max(1, (x1 - x0) // 10), max(1, (y1 - y0) // 10)), interpolation=cv2.INTER_AREA)
+        roi = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
+        img[y0:y1, x0:x1] = cv2.GaussianBlur(roi, (k, k), 0)
+    return img
+
+
+def _probe_wh(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=width,height", "-of", "json", path], capture_output=True, text=True)
+    s = json.loads(r.stdout or "{}").get("streams", [{}])[0]
+    return int(s.get("width", 0)), int(s.get("height", 0))
+
+
+def _duration(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                        "csv=p=0", path], capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def manual_boxes(mcfg, t, W, H):
+    """Vùng che tay trong skill.json: [x0,y0,x1,y1] (px trên khung 1080x1920, hoặc 0–1),
+    thêm t0,t1 nếu chỉ che trong khoảng giây đó."""
+    out = []
+    for b in mcfg.get("boxes") or []:
+        if len(b) < 4:
+            continue
+        if len(b) >= 6 and not (float(b[4]) <= t <= float(b[5])):
+            continue
+        x0, y0, x1, y1 = [float(v) for v in b[:4]]
+        if max(x0, y0, x1, y1) <= 1.0:
+            x0, x1, y0, y1 = x0 * W, x1 * W, y0 * H, y1 * H
+        else:
+            x0, x1, y0, y1 = x0 * W / 1080, x1 * W / 1080, y0 * H / 1920, y1 * H / 1920
+        out.append([x0, y0, x1, y1])
+    return out
+
+
+def mask_video(src, dst, mcfg, fps, log):
+    """Che số trên 1 video đã ở khung 1080x1920 (SDR). Trả về số vùng đã dò được."""
+    import numpy as np
+    W, H = _probe_wh(src)
+    if not W or not H:
+        return -1
+    every = max(0.1, float(mcfg.get("every", 0.25)))
+    min_digits = int(mcfg.get("min_digits", 2))
+    pad = float(mcfg.get("pad", 0.35))
+    fsz = W * H * 3
+    # Lượt 1: dò trên khung lấy mẫu
+    samples = []
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-vf", f"fps=1/{every}", "-f", "rawvideo",
+                          "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+    k = 0
+    while True:
+        buf = p.stdout.read(fsz)
+        if len(buf) < fsz:
+            break
+        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+        samples.append((k * every, detect_boxes(img, min_digits, pad)))
+        k += 1
+    p.wait()
+    found = sum(len(b) for _, b in samples)
+    texts = sorted({b[4] for _, bs in samples for b in bs})
+    has_manual = bool(mcfg.get("boxes"))
+    if not found and not has_manual:
+        return 0
+    if texts:
+        log("Che số: thấy " + ", ".join(texts[:12]) + (" …" if len(texts) > 12 else ""))
+
+    def boxes_at(t):
+        i = int(t / every)
+        bs = []
+        for j in (i - 1, i, i + 1, i + 2):
+            if 0 <= j < len(samples) and abs(samples[j][0] - t) <= every * 1.6:
+                bs += samples[j][1]
+        return bs + manual_boxes(mcfg, t, W, H)
+
+    # Lượt 2: làm mờ từng khung
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                           stdout=subprocess.PIPE)
+    enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset",
+                            "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", dst], stdin=subprocess.PIPE)
+    n = 0
+    while True:
+        buf = dec.stdout.read(fsz)
+        if len(buf) < fsz:
+            break
+        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).copy()
+        bs = boxes_at(n / float(fps))
+        if bs:
+            img = blur_boxes(img, bs)
+        enc.stdin.write(img.tobytes())
+        n += 1
+    dec.wait()
+    enc.stdin.close()
+    enc.wait()
+    if enc.returncode != 0 or not os.path.exists(dst):
+        raise RuntimeError("Che số: xuất video lỗi")
+    return found
+
+
+def mask_image(src, dst, mcfg):
+    import cv2
+    img = cv2.imread(src)
+    if img is None:
+        return -1
+    H, W = img.shape[:2]
+    bs = detect_boxes(img, int(mcfg.get("min_digits", 2)), float(mcfg.get("pad", 0.35)))
+    bs += manual_boxes(mcfg, 0.0, W, H) if mcfg.get("boxes_images") else []
+    if not bs:
+        return 0
+    cv2.imwrite(dst, blur_boxes(img, bs))
+    return len(bs)
+
+
+# ======================================================= khung giá =======
+def price_window(highlights, title_end, form_t, duration, pcfg):
+    end_lim = (form_t if form_t else duration) - 0.3
+    h = first_of(highlights, ["price"], after=title_end, before=end_lim) or first_of(highlights, ["price"])
+    if not h:
+        return None
+    t0 = max(h["t"], title_end + 0.05)
+    t1 = min(end_lim, t0 + float(pcfg.get("duration", 5.0)))
+    return (t0, t1, h) if t1 - t0 >= 1.0 else None
+
+
+def make_price_png(h, highlights, cfg, path, font_dirs):
+    """Khung giá: khối màu (mặc định xanh đậm) có địa chỉ + thông số, số giá to màu vàng."""
+    from PIL import Image, ImageDraw, ImageFilter
+    pc = cfg.get("price_box") or {}
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    fp = find_font(font_dirs, pc.get("font") or ("InterDisplay-Black.otf", "BeVietnamPro-Black.ttf"))
+    unit = pc.get("unit", "Ty")
+    val = h.get("value")
+    num = (f"{val:.1f}".rstrip("0").rstrip(".")) if isinstance(val, (int, float)) else h["text"].split()[0]
+    st = last_of(highlights, "street")
+    di = last_of(highlights, "district")
+    addr = " · ".join(strip_kind(x["text"]).upper() for x in (st, di) if x) or pc.get("label", "GIÁ BÁN")
+    specs = " · ".join(x["text"] for x in (last_of(highlights, "dims"), last_of(highlights, "floors")) if x)
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    bw = int(pc.get("width", 940))
+    x0 = (W - bw) // 2
+    yc = int(pc.get("y", 1000))
+    f_addr = fit_font(fp, addr, int(pc.get("label_size", 46)), bw * 0.5)
+    f_spec = fit_font(fp, specs, int(pc.get("spec_size", 38)), bw * 0.5) if specs else None
+    f_num = fit_font(fp, num, int(pc.get("price_size", 150)), bw * 0.42)
+    f_unit = pil_font(fp, int(pc.get("price_size", 150) * 0.45))
+    bh = max(200, int(f_num.size * 1.35))
+    y0 = yc - bh // 2
+    bg = hexc(pc.get("bg", "#1B2F6E"), int(255 * float(pc.get("bg_opacity", 0.92))))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([x0 + 8, y0 + 14, x0 + bw + 8, y0 + bh + 14], 34, fill=(0, 0, 0, 120))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(16)))
+    d.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], 34, fill=bg)
+    acc = hexc(pc.get("accent", pc.get("price_color", "#F2B33A")))
+    d.rounded_rectangle([x0, y0, x0 + 16, y0 + bh], 8, fill=acc)
+    lx = x0 + 44
+    ly = y0 + bh // 2 - (f_addr.size + (f_spec.size + 12 if f_spec else 0)) // 2
+    d.text((lx, ly), addr, font=f_addr, fill=hexc(pc.get("label_color", "#FFFFFF")))
+    if f_spec:
+        d.text((lx, ly + f_addr.size + 12), specs, font=f_spec, fill=hexc(pc.get("spec_color", "#C9D3F5")))
+    rx = x0 + bw - 40
+    uw = f_unit.getlength(" " + unit)
+    d.text((rx - uw, yc + f_num.size * 0.18), " " + unit, font=f_unit,
+           fill=hexc(pc.get("price_color", "#F2B33A")), anchor="ls")
+    d.text((rx - uw, yc + f_num.size * 0.18), num, font=f_num, fill=hexc(pc.get("price_color", "#F2B33A")),
+           anchor="rs", stroke_width=2, stroke_fill=(0, 0, 0, 90))
+    img.save(path)
+    return True
+
+
+# ===================================================== thẻ thông số ======
+SPEC_LABELS = {"dims": "NGANG x DÀI", "area": "DIỆN TÍCH", "floors": "KẾT CẤU", "rooms": "PHÒNG NGỦ",
+               "direction": "HƯỚNG", "street": "ĐƯỜNG", "district": "KHU VỰC"}
+
+
+def spec_items(highlights, kinds, before=None):
+    out = []
+    for k in kinds:
+        h = last_of(highlights, k, before)
+        if h:
+            v = h["text"]
+            if k == "rooms":
+                v = v.replace(" Phòng ngủ", "")
+            if k in ("street", "district", "direction"):
+                v = strip_kind(v)
+            out.append((SPEC_LABELS.get(k, k.upper()), v))
+    return out
+
+
+def spec_window(highlights, title_end, form_t, duration, scfg, busy):
+    end_lim = (form_t if form_t else duration) - 0.3
+    kinds = scfg.get("items") or ["dims", "area", "floors", "rooms"]
+    items = spec_items(highlights, kinds, end_lim)
+    if len(items) < int(scfg.get("min_items", 2)):
+        return None
+    h = first_of(highlights, ["dims", "floors", "area", "rooms"], after=title_end + 0.3, before=end_lim)
+    if not h:
+        return None
+    L = float(scfg.get("duration", 3.0))
+    t0 = h["t"]
+    t0, L = fit_gap(t0, L, busy)
+    t1 = min(end_lim, t0 + L)
+    return (t0, t1, items) if t1 - t0 >= 1.4 else None
+
+
+def make_spec_png(items, cfg, path, font_dirs, dirs):
+    """Thẻ thông số. Có 'bg' (vd nen_luoi.png) thì phủ kín khung, không thì thẻ nổi giữa khung."""
+    from PIL import Image, ImageDraw, ImageFilter
+    sc = cfg.get("spec_card") or {}
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    fp = find_font(font_dirs, sc.get("font") or ("InterDisplay-Black.otf", "BeVietnamPro-Black.ttf"))
+    bgp = resolve_path(sc.get("bg"), dirs)
+    full = bool(bgp)
+    if full:
+        img = Image.open(bgp).convert("RGBA").resize((W, H))
+    else:
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    acc = hexc(sc.get("accent", "#FF7D12"))
+    txt = hexc(sc.get("text_color", "#FFFFFF"))
+    lab = hexc(sc.get("label_color", "#FFFFFF"), 210)
+    title = sc.get("title", "THÔNG SỐ")
+    row_h = int(sc.get("row_height", 170))
+    tot_h = 140 + row_h * len(items)
+    yc = int(sc.get("y", 960))
+    y = yc - tot_h // 2
+    if not full:
+        bw = int(sc.get("width", 860))
+        x0 = (W - bw) // 2
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle([x0 + 8, y - 30, x0 + bw + 8, y + tot_h + 40], 40, fill=(0, 0, 0, 140))
+        img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
+        d.rounded_rectangle([x0, y - 40, x0 + bw, y + tot_h + 20], 40,
+                            fill=hexc(sc.get("card_bg", "#101820"), int(255 * float(sc.get("card_opacity", 0.88)))))
+    f_t = fit_font(fp, title, int(sc.get("title_size", 64)), 760)
+    d.text((W // 2, y + 40), title, font=f_t, fill=acc, anchor="mm")
+    y += 130
+    for label, value in items:
+        f_l = pil_font(fp, int(sc.get("label_size", 38)))
+        f_v = fit_font(fp, value, int(sc.get("value_size", 92)), 760)
+        d.text((W // 2, y + 10), label, font=f_l, fill=lab, anchor="mm")
+        d.text((W // 2, y + 10 + f_l.size // 2 + f_v.size // 2 + 10), value, font=f_v, fill=txt, anchor="mm",
+               stroke_width=int(sc.get("stroke", 0 if full else 3)), stroke_fill=(0, 0, 0, 255))
+        y += row_h
+    img.save(path)
+    return full
+
+
+# =========================================================== bản đồ ======
+def _get(url, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "vi"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def geocode(query, log):
+    url = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+        {"q": query, "format": "json", "limit": 1, "countrycodes": "vn"})
+    try:
+        js = json.loads(_get(url).decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log(f"Bản đồ: không tra được địa chỉ ({e})")
+        return None
+    if not js:
+        return None
+    return float(js[0]["lat"]), float(js[0]["lon"])
+
+
+def _tile_xy(lat, lon, z):
+    n = 2 ** z
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+    return x, y
+
+
+def map_window(highlights, title_end, form_t, duration, mcfg, busy):
+    end_lim = (form_t if form_t else duration) - 0.3
+    h = first_of(highlights, ["street"], after=0.0, before=end_lim) or \
+        first_of(highlights, ["district"], after=0.0, before=end_lim)
+    if not h:
+        return None
+    L = float(mcfg.get("duration", 3.5))
+    t0 = max(h["t"], title_end + 0.05)
+    t0, L = fit_gap(t0, L, busy)
+    t1 = min(end_lim, t0 + L)
+    return (t0, t1, h) if t1 - t0 >= 1.4 else None
+
+
+def make_map_png(highlights, cfg, path, font_dirs, log):
+    """Bản đồ OSM: khung bo góc giữa màn hình, ghim đỏ ở vị trí, nhãn tên đường • quận."""
+    from PIL import Image, ImageDraw, ImageFilter
+    mc = cfg.get("map") or {}
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    st = last_of(highlights, "street")
+    di = last_of(highlights, "district")
+    city = mc.get("city", "Thành phố Hồ Chí Minh")
+    names = [strip_kind(x["text"]) for x in (st, di) if x]
+    queries = []
+    if st and di:
+        queries.append(f"{st['text']}, {di['text']}, {city}")
+    if st:
+        queries.append(f"{st['text']}, {city}")
+    if di:
+        queries.append(f"{di['text']}, {city}")
+    ll = None
+    for q in queries:
+        ll = geocode(q, log)
+        time.sleep(1.1)  # quy định của Nominatim: tối đa 1 lần/giây
+        if ll:
+            log(f"Bản đồ: tìm thấy “{q}”")
+            break
+    if not ll:
+        log("Bản đồ: không tìm thấy vị trí, bỏ qua bản đồ")
+        return False
+    z = int(mc.get("zoom") or (16 if st else 14))
+    size = int(mc.get("size", 920))
+    big = size + 260  # chừa chỗ để phóng to dần
+    fx, fy = _tile_xy(ll[0], ll[1], z)
+    px, py = fx * 256, fy * 256
+    left, top = px - big / 2, py - big / 2
+    canvas = Image.new("RGB", (big, big), (230, 230, 230))
+    tile_url = mc.get("tiles", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+    for tx in range(int(left // 256), int((left + big) // 256) + 1):
+        for ty in range(int(top // 256), int((top + big) // 256) + 1):
+            try:
+                t = Image.open(io.BytesIO(_get(tile_url.format(z=z, x=tx, y=ty)))).convert("RGB")
+            except Exception:  # noqa: BLE001
+                continue
+            canvas.paste(t, (int(tx * 256 - left), int(ty * 256 - top)))
+    canvas = canvas.convert("RGBA")
+    tint = mc.get("tint")
+    if tint:
+        canvas.alpha_composite(Image.new("RGBA", canvas.size, hexc(tint, int(255 * float(mc.get("tint_opacity", 0.18))))))
+    d = ImageDraw.Draw(canvas)
+    cx = cy = big // 2
+    pin = hexc(mc.get("pin_color", "#FF3B3B"))
+    for r, a in ((90, 40), (60, 70)):
+        d.ellipse([cx - r, cy - r * 0.45, cx + r, cy + r * 0.45], fill=pin[:3] + (a,))
+    d.polygon([(cx - 34, cy - 70), (cx + 34, cy - 70), (cx, cy)], fill=pin)
+    d.ellipse([cx - 44, cy - 140, cx + 44, cy - 52], fill=pin, outline=(255, 255, 255, 255), width=6)
+    d.ellipse([cx - 16, cy - 112, cx + 16, cy - 80], fill=(255, 255, 255, 255))
+    canvas.save(path.replace(".png", "_big.png"))
+    # khung bo góc + nhãn (vẽ riêng, nằm trên bản đồ)
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(frame)
+    x0, y0 = (W - size) // 2, int(mc.get("y", 900)) - size // 2
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([x0 + 6, y0 + 14, x0 + size + 6, y0 + size + 14], 44, fill=(0, 0, 0, 150))
+    frame.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)))
+    # khoét bóng đổ phía trong khung để không đè tối bản đồ
+    hole = Image.new("L", (W, H), 255)
+    ImageDraw.Draw(hole).rounded_rectangle([x0, y0, x0 + size, y0 + size], 44, fill=0)
+    from PIL import ImageChops
+    frame.putalpha(ImageChops.multiply(frame.getchannel("A"), hole))
+    fd = ImageDraw.Draw(frame)
+    fd.rounded_rectangle([x0 - 6, y0 - 6, x0 + size + 6, y0 + size + 6], 48, outline=(255, 255, 255, 255), width=8)
+    label = " • ".join(n.upper() for n in names)
+    fp = find_font(font_dirs, mc.get("font") or ("InterDisplay-Black.otf", "BeVietnamPro-Black.ttf"))
+    f = fit_font(fp, label, int(mc.get("label_size", 54)), size - 80)
+    lw = f.getlength(label)
+    ly = y0 + size - 40
+    fd.rounded_rectangle([W // 2 - lw / 2 - 34, ly - f.size // 2 - 22, W // 2 + lw / 2 + 34, ly + f.size // 2 + 22],
+                         30, fill=hexc(mc.get("label_bg", "#FF7D12")))
+    fd.text((W // 2, ly), label, font=f, fill=hexc(mc.get("label_color", "#FFFFFF")), anchor="mm")
+    frame.save(path)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size, size], 44, fill=255)
+    mask.save(path.replace(".png", "_mask.png"))
+    return {"x": x0, "y": y0, "size": size, "big": big}
+
+
+# ============================================================== SFX ======
+SFX_ORDER = ["form", "price", "map", "spec", "title", "emphasis", "broll"]
+
+
+def sfx_events(scfg, times, dirs):
+    """times: {'title': [t], 'emphasis': [...], 'broll': [...], 'price': [t], ...}
+    Trả về [(t, file, db, trim)] đã lọc: tối đa max_per_10s tiếng mỗi 10 giây, cách nhau >= min_gap."""
+    base_db = float(scfg.get("volume_db", -10))
+    gains = scfg.get("gain") or {}
+    min_gap = float(scfg.get("min_gap", 0.6))
+    per10 = int(scfg.get("max_per_10s", 3))
+    cand = []
+    for pri, ev in enumerate(SFX_ORDER):
+        spec = scfg.get(ev)
+        if not spec:
+            continue
+        items = spec if isinstance(spec, list) else [spec]
+        for t in times.get(ev, []):
+            for it in items:
+                it = {"file": it} if isinstance(it, str) else dict(it)
+                p = resolve_path(it.get("file"), dirs)
+                if not p:
+                    continue
+                name = os.path.splitext(os.path.basename(p))[0]
+                # độ to: "db" riêng của tiếng > bảng "gain" theo tên tệp > "volume_db" chung
+                db = float(it["db"]) if "db" in it else float(gains.get(name, base_db))
+                cand.append((pri, max(0.0, t + float(it.get("delay", 0))), p, db, float(it.get("trim", 0) or 0),
+                             bool(it.get("delay"))))
+    cand.sort(key=lambda x: (x[0], x[1]))
+    picked = []
+    for pri, t, p, db, trim, chained in cand:
+        if not chained and any(abs(t - q[0]) < min_gap for q in picked):
+            continue
+        if sum(1 for q in picked if abs(q[0] - t) < 5.0) >= per10:
+            continue
+        picked.append((t, p, db, trim))
+    picked.sort()
+    return picked

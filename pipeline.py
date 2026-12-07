@@ -56,6 +56,16 @@ DEFAULTS = {
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
     "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
     "ending": {"fade": 0.3},
+    # Phần thêm (extras.py), bật trong skill.json
+    "mask": {"enabled": False, "aroll": True, "broll": True, "every": 0.25, "min_digits": 2, "pad": 0.35,
+             "boxes": []},
+    "price_box": {"enabled": False, "duration": 5.0, "y": 1000, "bg": "#1B2F6E", "price_color": "#F2B33A",
+                  "label_color": "#FFFFFF", "unit": "Ty", "font": ""},
+    "spec_card": {"enabled": False, "duration": 3.0, "y": 960, "bg": "", "title": "THÔNG SỐ",
+                  "accent": "#FF7D12", "items": ["dims", "area", "floors", "rooms"], "min_items": 2, "font": ""},
+    "map": {"enabled": False, "duration": 3.5, "y": 900, "size": 920, "zoom": 0,
+            "city": "Thành phố Hồ Chí Minh", "pin_color": "#FF3B3B", "label_bg": "#FF7D12", "font": ""},
+    "sfx": {"enabled": False, "volume_db": -10, "max_per_10s": 3, "min_gap": 0.6, "gain": {}},
     "form": {
         "enabled": False, "trigger": ["mọi thông tin", "thông tin chi tiết", "liên hệ vinh"],
         "fallback_last": 4.0, "frame": "", "y": 900, "loai": "",
@@ -240,6 +250,38 @@ def cfg_from_house(root, house_path, display_name, log=None):
     if h.get("tail"):
         cfg["cut"] = {"tail": float(h["tail"])}
     cfg["audio"] = {"music": ""}
+    if "blur" in h:
+        cfg["mask"] = {"enabled": True}
+    # SFX của mẫu: tiếng lúc mở đầu -> "title", tiếng ở / ngay sau form -> "form" (giữ độ trễ)
+    ft = float((h.get("form") or {}).get("t") or 0)
+    sc = {}
+    for item in h.get("sfx") or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        t, name = float(item[0]), str(item[1])
+        trim = float(item[2]) if len(item) > 2 and item[2] else 0
+        hit = find_in_skill(root, name + ".mp3") or find_in_skill(root, name + ".wav")
+        if not hit:
+            continue
+        ent = {"file": hit[0]}
+        if trim:
+            ent["trim"] = trim
+        if t <= 1.0:
+            sc.setdefault("title", []).append(ent)
+        elif ft and -0.05 <= t - ft < 3.0:
+            if t - ft > 0.05:
+                ent["delay"] = round(t - ft, 2)
+            sc.setdefault("form", []).append(ent)
+    if sc:
+        gains = {}
+        gj = find_in_skill(root, "sfxgain.json")
+        if gj:
+            try:
+                with open(gj[0], encoding="utf-8") as f:
+                    gains = (json.load(f) or {}).get("gain") or {}
+            except Exception:  # noqa: BLE001
+                gains = {}
+        cfg["sfx"] = dict(sc, enabled=True, gain=gains, volume_db=-10)
     if log:
         log(f"Skill kiểu EVA: học phong cách từ {os.path.relpath(house_path, root)} "
             f"({'không phụ đề' if no_caps else 'có phụ đề'}, "
@@ -275,6 +317,7 @@ def load_skill_zip(zip_path, dest, display_name, log=None):
             hits = find_in_skill(dest, os.path.basename(val))
             cfg[sect][key] = hits[0] if hits else ""
     cfg["_fonts_dir"] = dest
+    cfg["_skill_dir"] = dest
     cfg["_fonts_dirs_extra"] = skill_font_dirs(dest)
     return cfg, note
 
@@ -282,15 +325,19 @@ def load_skill_zip(zip_path, dest, display_name, log=None):
 def combine_skills(skill_cfgs):
     cfg = copy.deepcopy(DEFAULTS)
     fonts = [FONTS_DIR]
+    skill_dirs = []
     names = []
     for s in skill_cfgs:
         if s.get("_fonts_dir"):
             fonts.append(s["_fonts_dir"])
         fonts.extend(s.get("_fonts_dirs_extra") or [])
+        if s.get("_skill_dir"):
+            skill_dirs.append(s["_skill_dir"])
         names.append(s.get("name", "?"))
         cfg = deep_merge(cfg, {k: v for k, v in s.items() if not k.startswith("_")})
     cfg["name"] = " + ".join(names) if names else DEFAULTS["name"]
     cfg["_fonts_dirs"] = fonts
+    cfg["_skill_dirs"] = skill_dirs + [HERE]
     return cfg
 
 
@@ -780,7 +827,7 @@ def make_form_png(highlights, cfg, path, fonts_dir):
         text((W // 2, y), s, fit(s, 62, x1 - x0), acc, anchor="ma")
         y += 82
     if price:
-        s = "Giá " + price["text"]
+        s = apply_replace("Giá " + price["text"], cfg.get("replace", {}))
         text((W // 2, box[3] - 40), s, fit(s, 92, x1 - x0), hexc(f.get("price_color", "#FFFFFF")), anchor="md", stroke=7)
     if f.get("loai"):
         s = f["loai"].upper()
@@ -822,7 +869,15 @@ def fit_size(text, size, max_w=980):
     return int(size * min(1.0, max_w / est)) if est > 0 else size
 
 
-def build_ass(words, duration, cfg, highlights, path, form_t=None):
+def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
+    """quiet: các khoảng (t0, t1) đang hiện khung giá / thẻ / bản đồ -> không phụ đề, không chữ nhấn.
+    Trả về mốc giờ để đặt SFX: {"title": [...], "emphasis": [...]}."""
+    quiet = list(quiet or [])
+    info = {"title": [], "emphasis": [], "title_end": 0.0}
+
+    def busy(a, b):
+        return any(a < q1 and b > q0 for q0, q1 in quiet)
+
     W, H = cfg["output"]["width"], cfg["output"]["height"]
     sub, emp, tit = cfg["subtitles"], cfg["emphasis"], cfg["title"]
     rep = cfg.get("replace", {})
@@ -876,6 +931,8 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None):
             size = fit_size(txt, tit["size"])
             col = ass_color(tit["accent"]) if i == 1 else ass_color(tit["color"])
             t0 = 0.05 + i * 0.35
+            if i == 0:
+                info["title"].append(t0)
             ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
                f"{{\\an5\\pos({W // 2},{y})\\fs{size}\\c{col}\\fad(200,250)"
                f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
@@ -892,6 +949,9 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None):
             if t0 > duration - 1.0 or (form_t is not None and t0 > form_t - 1.0):
                 break
             t1 = min(duration - 0.2, t0 + float(emp["duration"]))
+            if busy(t0, t1):
+                continue
+            info["emphasis"].append(t0)
             txt = apply_replace(ass_escape(h["text"]), rep)
             size = fit_size(txt, emp["size"], 900)
             ev(f"Dialogue: 2,{ass_time(t0)},{ass_time(t1)},Emp,,0,0,0,,"
@@ -928,7 +988,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None):
             for wi, w in enumerate(g):
                 s = w["s"] if wi else g[0]["s"]
                 e = g[wi + 1]["s"] if wi + 1 < len(g) else g_end
-                if e <= s:
+                if e <= s or busy(s, e) or (sub.get("skip_title") and s < title_end):
                     continue
                 parts = []
                 for j, t in enumerate(toks):
@@ -938,6 +998,8 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None):
                    f"{{\\an5\\pos({W // 2},{y})\\fs{size}{pop}}}" + " ".join(parts))
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    info["title_end"] = title_end
+    return info
 
 
 # ------------------------------------------------------------- render ----
@@ -1021,8 +1083,56 @@ def stage_cut(workdir, log):
     _save(workdir, S)
 
 
+def stage_mask(S, cfg, W, H, FPS, tmp, log):
+    """Che số nhà / biển số / SĐT trên A-roll và cảnh trám (skill.json "mask")."""
+    import extras
+    mk = cfg.get("mask") or {}
+    if mk.get("enabled") and S["is_video"] and mk.get("aroll", True):
+        dst = os.path.join(tmp, "aroll_mask.mp4")
+        try:
+            n = extras.mask_video(S["aroll"], dst, mk, FPS, log)
+            if n > 0 or (n == 0 and mk.get("boxes") and os.path.exists(dst)):
+                S["aroll"] = dst
+            log(f"Che số video chính: {max(n, 0)} chỗ" if n else "Che số video chính: không thấy số nhà / biển số")
+        except Exception as e:  # noqa: BLE001
+            log(f"CẢNH BÁO: che số video chính bị lỗi, video có thể còn lộ số ({e})")
+    if not (mk.get("enabled") and mk.get("broll", True)):
+        return
+    out = []
+    for i, (f, fi) in enumerate(S["fillers"]):
+        try:
+            if fi["kind"] == "video":
+                L = min(fi["duration"] or 12.0, float(mk.get("broll_max_sec", 12)))
+                norm = os.path.join(tmp, f"fill{i}.mp4")
+                run(["ffmpeg", "-y", "-v", "error", "-t", f"{L:.2f}", "-i", f, "-filter_complex",
+                     fit_filter("0:v", "fv", fi["video"], W, H, FPS), "-map", "[fv]", "-an",
+                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", norm], log)
+                dst = os.path.join(tmp, f"fill{i}_mask.mp4")
+                n = extras.mask_video(norm, dst, dict(mk, boxes=[], every=max(0.5, float(mk.get("every", 0.25)))),
+                                      FPS, log)
+                use = dst if n > 0 else norm
+                pi = probe(use)
+                fi = dict(fi, duration=pi["duration"], video=pi["video"])
+                f = use
+                if n > 0:
+                    log(f"Che số cảnh trám {os.path.basename(S['fillers'][i][0])}: {n} chỗ")
+            elif fi["kind"] == "image":
+                dst = os.path.join(tmp, f"fill{i}_mask.jpg")
+                n = extras.mask_image(f, dst, mk)
+                if n > 0:
+                    f = dst
+                    log(f"Che số ảnh {os.path.basename(S['fillers'][i][0])}: {n} chỗ")
+        except Exception as e:  # noqa: BLE001
+            log(f"CẢNH BÁO: che số cảnh trám {os.path.basename(f)} bị lỗi ({e})")
+        out.append([f, fi])
+    S["fillers"] = out
+
+
 def stage_broll(workdir, log):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
+    if (cfg.get("mask") or {}).get("enabled"):
+        stage_mask(S, cfg, W, H, FPS, tmp, log)
+        _save(workdir, S)
     fillers, new_dur, is_video, aroll = S["fillers"], S["new_dur"], S["is_video"], S["aroll"]
     bl = cfg["broll"]
     overlays = []
@@ -1094,7 +1204,55 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         form_t = None
     elif form_t is not None:
         log(f"Form cuối hiện từ giây {form_t:.1f}")
-    build_ass(new_words, new_dur, cfg, highlights, ass, form_t)
+    import extras
+    fdirs = cfg["_fonts_dirs"]
+    sdirs = cfg.get("_skill_dirs") or [HERE]
+    tit = cfg["title"]
+    title_end = 0.0
+    if tit.get("enabled") and (tit.get("lines") or tit.get("auto")):
+        title_end = ((form_t if form_t else new_dur) - 0.05) if tit.get("until_form") \
+            else min(float(tit.get("duration", 5)), new_dur - 0.5)
+    cards = []   # (t0, t1, png, kind, extra)
+    busy = []
+    pc = cfg.get("price_box") or {}
+    if pc.get("enabled"):
+        w = extras.price_window(highlights, title_end, form_t, new_dur, pc)
+        if w:
+            png = os.path.join(tmp, "price.png")
+            extras.make_price_png(w[2], highlights, cfg, png, fdirs)
+            cards.append((w[0], w[1], png, "price", None))
+            busy.append((w[0], w[1]))
+            log(f"Khung giá: {w[2]['text']} lúc {w[0]:.1f}s")
+        else:
+            log("Khung giá: không nghe được giá nên bỏ qua")
+    mc = cfg.get("map") or {}
+    if mc.get("enabled"):
+        w = extras.map_window(highlights, title_end, form_t, new_dur, mc, busy)
+        if w:
+            png = os.path.join(tmp, "map.png")
+            try:
+                geo = extras.make_map_png(highlights, cfg, png, fdirs, log)
+            except Exception as e:  # noqa: BLE001
+                geo = False
+                log(f"Bản đồ: lỗi ({e}), bỏ qua")
+            if geo:
+                cards.append((w[0], w[1], png, "map", geo))
+                busy.append((w[0], w[1]))
+                log(f"Bản đồ lúc {w[0]:.1f}s")
+        else:
+            log("Bản đồ: không nghe được tên đường / quận nên bỏ qua")
+    scd = cfg.get("spec_card") or {}
+    if scd.get("enabled"):
+        w = extras.spec_window(highlights, title_end, form_t, new_dur, scd, busy)
+        if w:
+            png = os.path.join(tmp, "spec.png")
+            full = extras.make_spec_png(w[2], cfg, png, fdirs, sdirs)
+            cards.append((w[0], w[1], png, "spec", full))
+            busy.append((w[0], w[1]))
+            log("Thẻ thông số: " + ", ".join(f"{a} {b}" for a, b in w[2]) + f" lúc {w[0]:.1f}s")
+        else:
+            log("Thẻ thông số: chưa đủ thông số nên bỏ qua")
+    info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy)
     out = os.path.join(workdir, "video_edit.mp4")
     ins = ["-i", base, "-i", voice_wav]
     fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
@@ -1117,6 +1275,35 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     grade = g.get("filter") or GRADES.get(g.get("preset", "natural"), GRADES["natural"])
     fg.append(f"[{cur}]{grade},format=yuv420p[gr]")
     cur = "gr"
+    # khung giá, bản đồ, thẻ thông số (nằm trên video, dưới logo/phụ đề)
+    for j, (t0, t1, png, kind, extra) in enumerate(cards):
+        L = t1 - t0
+        if kind == "map":
+            big, size = extra["big"], extra["size"]
+            N = max(2, int(L * FPS))
+            ins += ["-loop", "1", "-t", f"{L:.3f}", "-i", png.replace(".png", "_big.png")]
+            fg.append(f"[{idx}:v]scale={big}:{big},zoompan=z='1.28-0.28*min(1,on/{int(0.9 * FPS)})':"
+                      f"x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={size}x{size}:fps={FPS},"
+                      f"format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB[mz{j}]")
+            idx += 1
+            ins += ["-loop", "1", "-t", f"{L:.3f}", "-i", png.replace(".png", "_mask.png")]
+            fg.append(f"[{idx}:v]format=gray,setpts=PTS-STARTPTS+{t0:.3f}/TB[mm{j}]")
+            fg.append(f"[mz{j}][mm{j}]alphamerge,fade=t=in:st={t0:.3f}:d=0.25:alpha=1,"
+                      f"fade=t=out:st={t1 - 0.25:.3f}:d=0.25:alpha=1[mp{j}]")
+            fg.append(f"[{cur}][mp{j}]overlay={extra['x']}:{extra['y']}:enable='between(t,{t0:.3f},{t1:.3f})'"
+                      f":eof_action=pass[cm{j}]")
+            cur = f"cm{j}"
+            idx += 1
+        ins += ["-loop", "1", "-t", f"{L:.3f}", "-i", png]
+        fade_in = 0.2 if kind == "spec" and extra else 0.3
+        fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,"
+                  f"fade=t=in:st={t0:.3f}:d={fade_in}:alpha=1,fade=t=out:st={t1 - 0.25:.3f}:d=0.25:alpha=1[cd{j}]")
+        xexp = "0"
+        if kind == "price":   # trượt từ trái vào
+            xexp = f"'if(lt(t-{t0:.3f},0.3),-W+W*(t-{t0:.3f})/0.3,0)'"
+        fg.append(f"[{cur}][cd{j}]overlay=x={xexp}:y=0:enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass[cc{j}]")
+        cur = f"cc{j}"
+        idx += 1
     if form_t is not None:
         ins += ["-loop", "1", "-i", form_png]
         fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.35:alpha=1[fm]")
@@ -1155,6 +1342,28 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         idx += 1
     else:
         fg.append("[voice]anull[aout]")
+    sc = cfg.get("sfx") or {}
+    if sc.get("enabled"):
+        times = {"title": info["title"], "emphasis": info["emphasis"],
+                 "broll": [ov[2] for ov in overlays],
+                 "form": [form_t] if form_t is not None else []}
+        for t0, t1, png, kind, extra in cards:
+            times.setdefault(kind, []).append(t0)
+        evs = extras.sfx_events(sc, times, sdirs)
+        if evs:
+            fg[-1] = fg[-1].replace("[aout]", "[amain]")
+            labels = []
+            for k, (t, f, db, trim) in enumerate(evs):
+                ins += ["-i", f]
+                tr = f"atrim=0:{trim:.3f}," if trim > 0 else ""
+                ms = int(t * 1000)
+                fg.append(f"[{idx}:a]{tr}aresample=48000,aformat=channel_layouts=stereo,volume={db:.1f}dB,"
+                          f"adelay={ms}|{ms}[sx{k}]")
+                labels.append(f"[sx{k}]")
+                idx += 1
+            fg.append("[amain]" + "".join(labels) +
+                      f"amix=inputs={len(labels) + 1}:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+            log("SFX: " + ", ".join(f"{os.path.splitext(os.path.basename(f))[0]}@{t:.1f}s" for t, f, _, _ in evs))
     # các font trong skill ZIP: copy chung vào 1 thư mục để libass thấy
     os.makedirs(allf, exist_ok=True)
     for d in cfg["_fonts_dirs"]:
