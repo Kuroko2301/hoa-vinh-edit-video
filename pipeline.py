@@ -55,6 +55,11 @@ DEFAULTS = {
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
     "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
     "ending": {"fade": 0.3},
+    "form": {
+        "enabled": False, "trigger": ["mọi thông tin", "thông tin chi tiết", "liên hệ vinh"],
+        "fallback_last": 4.0, "frame": "", "y": 900, "loai": "",
+        "accent": "#FFE000", "price_color": "#FFFFFF", "loai_color": "#FF3B3B",
+    },
 }
 
 GRADES = {
@@ -77,6 +82,8 @@ BUILTIN_SKILLS = {
         "emphasis": {"enabled": True, "color": "#F5C451", "size": 112},
         "broll": {"every": 6.0, "length": 2.5},
         "audio": {"denoise": True},
+        "form": {"enabled": True, "accent": "#F5C451"},
+        "logo": {"file": "assets/logo.png", "width": 380, "y": 1600, "opacity": 0.35},
     },
     "eva-review-nha": {
         "name": "EVA – Review nhà",
@@ -87,6 +94,8 @@ BUILTIN_SKILLS = {
         "title": {"enabled": True, "auto": True, "hook": "Căn này có đáng tiền?", "duration": 6.0},
         "broll": {"start": 4.0, "every": 6.0, "length": 2.4},
         "ending": {"fade": 0.3},
+        "form": {"enabled": True, "frame": "assets/form-frame.png"},
+        "logo": {"file": "assets/logo.png", "width": 420, "y": 1600, "opacity": 0.33},
     },
 }
 
@@ -531,7 +540,7 @@ def find_highlights(words):
                       "value": int(m.group(1))})
     for m in re.finditer(r"(\d+)\s*phòng ngủ", low):
         found.append({"kind": "rooms", "t": time_at(m.start()), "text": f"{m.group(1)} Phòng ngủ"})
-    for m in re.finditer(r"(quận|phường|huyện)\s+(\d+|(?:[A-ZÀ-Ỹ][\wÀ-ỹ]*\s?){1,3})", text, re.I):
+    for m in re.finditer(r"((?i:quận|phường|huyện))\s+(\d+|(?:[A-ZÀ-Ỹ][\wÀ-ỹ]*\s?){1,3})", text):
         stop = {"mọi", "và", "có", "nhà", "giá", "căn", "này", "thì", "là", "ở", "cách", "gần", "các", "anh", "chị", "em", "vinh", "hôm", "đây", "với"}
         parts = m.group(2).strip().rstrip(",.").split()
         while len(parts) > 1 and parts[-1].lower() in stop:
@@ -541,8 +550,121 @@ def find_highlights(words):
             continue
         found.append({"kind": "district", "t": time_at(m.start()),
                       "text": f"{m.group(1).capitalize()} {name}"})
+    for m in re.finditer(r"(đường|phố)\s+((?:[A-ZÀ-Ỹ0-9][\wÀ-ỹ/]*\s?){1,4})", text):
+        parts = m.group(2).strip().rstrip(",.").split()
+        while len(parts) > 1 and parts[-1].lower() in {"mọi", "và", "có", "nhà", "giá", "quận", "phường"}:
+            parts.pop()
+        found.append({"kind": "street", "t": time_at(m.start()), "text": f"{m.group(1).capitalize()} {' '.join(parts)}"})
+    for m in re.finditer(r"hướng\s+(đông nam|đông bắc|tây nam|tây bắc|đông|tây|nam|bắc)", low):
+        found.append({"kind": "direction", "t": time_at(m.start()), "text": f"Hướng {m.group(1).title()}"})
     found.sort(key=lambda x: x["t"])
     return found
+
+
+def form_time(words, duration, cfg):
+    """Thời điểm hiện form: câu 'Mọi thông tin Vinh để...' hoặc vài giây cuối."""
+    f = cfg.get("form", {})
+    if not f.get("enabled"):
+        return None
+    toks = [strip_accents(norm_word(w["w"])) for w in words]
+    for trig in f.get("trigger", []):
+        tt = [strip_accents(x) for x in trig.split()]
+        for i in range(len(toks) - len(tt) + 1):
+            if toks[i:i + len(tt)] == tt and words[i]["s"] > duration * 0.4:
+                return max(0.0, words[i]["s"] - 0.1)
+    fb = float(f.get("fallback_last", 0) or 0)
+    return max(0.0, duration - fb) if fb > 0 else None
+
+
+def make_form_png(highlights, cfg, path, fonts_dir):
+    """Vẽ form cuối (PNG trong suốt 1080x1920) từ thông tin AI nghe được."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    f = cfg["form"]
+
+    def last(kind):
+        xs = [h for h in highlights if h["kind"] == kind]
+        return xs[-1] if xs else None
+
+    def font(size, w="Black"):
+        for name in (f"BeVietnamPro-{w}.ttf", "BeVietnamPro-Black.ttf"):
+            fp = os.path.join(fonts_dir, name)
+            if os.path.exists(fp):
+                return ImageFont.truetype(fp, size)
+        return ImageFont.load_default()
+
+    def hexc(h, a=255):
+        h = h.lstrip("#")
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a)
+
+    dists = [h for h in highlights if h["kind"] == "district"]
+    quan = [h for h in dists if not h["text"].lower().startswith("phường")]
+    phuong = [h for h in dists if h["text"].lower().startswith("phường")]
+    district = (quan or phuong or [None])[-1]
+    ward = phuong[-1]["text"] if phuong and district is not phuong[-1] else ""
+    street = last("street")
+    price = last("price")
+    lines = [x["text"] for x in (last("dims"), last("floors"), last("direction") or last("rooms")) if x]
+    if not (district or street or price or lines or ward):
+        return False
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    y0 = int(f.get("y", 900))
+    box = (60, y0, W - 60, y0 + 650)
+    frame = f.get("frame")
+    if frame and not os.path.isabs(frame):
+        frame = os.path.join(HERE, frame)
+    if frame and os.path.exists(frame):
+        fr = Image.open(frame).convert("RGBA")
+        if fr.size == (W, H):
+            img = fr
+        else:
+            fr = fr.resize((box[2] - box[0], box[3] - box[1]))
+            img.alpha_composite(fr, (box[0], box[1]))
+    else:
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle(box, 40, fill=(0, 0, 0, 150))
+        img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(6)))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle(box, 36, fill=(20, 12, 14, 205), outline=hexc(f["accent"], 230), width=5)
+    d = ImageDraw.Draw(img)
+    acc = hexc(f["accent"])
+    white = (255, 255, 255, 255)
+
+    def text(xy, s, fnt, fill, anchor="la", stroke=5):
+        d.text(xy, s, font=fnt, fill=fill, anchor=anchor, stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
+
+    def fit(s, size, maxw, w="Black"):
+        fnt = font(size, w)
+        while size > 30 and d.textlength(s, font=fnt) > maxw:
+            size -= 4
+            fnt = font(size, w)
+        return fnt
+
+    x0, x1 = box[0] + 50, box[2] - 50
+    if district:
+        kind, _, name = district["text"].partition(" ")
+        text((x0, y0 + 40), kind.upper(), font(46, "Bold"), acc)
+        text((x0, y0 + 92), name.upper(), fit(name.upper(), 84, 470), white)
+    if street:
+        s = street["text"]
+        text((x1, y0 + 48), s, fit(s, 50, 430, "Bold"), white, anchor="ra")
+    if ward:
+        text((x1, y0 + 112), ward, fit(ward, 42, 430, "Bold"), (230, 230, 230, 255), anchor="ra")
+    y = y0 + 205
+    for s in lines[:3]:
+        text((W // 2, y), s, fit(s, 62, x1 - x0), acc, anchor="ma")
+        y += 82
+    if price:
+        s = "Giá " + price["text"]
+        text((W // 2, box[3] - 40), s, fit(s, 92, x1 - x0), hexc(f.get("price_color", "#FFFFFF")), anchor="md", stroke=7)
+    if f.get("loai"):
+        s = f["loai"].upper()
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).text((W // 2, box[1] - 20), s, font=font(64), fill=hexc(f["loai_color"]), anchor="md")
+        img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10)))
+        text((W // 2, box[1] - 20), s, font(64), hexc(f["loai_color"]), anchor="md", stroke=3)
+    img.save(path)
+    return True
 
 
 # ------------------------------------------------------------- ASS ----
@@ -575,7 +697,7 @@ def fit_size(text, size, max_w=980):
     return int(size * min(1.0, max_w / est)) if est > 0 else size
 
 
-def build_ass(words, duration, cfg, highlights, path):
+def build_ass(words, duration, cfg, highlights, path, form_t=None):
     W, H = cfg["output"]["width"], cfg["output"]["height"]
     sub, emp, tit = cfg["subtitles"], cfg["emphasis"], cfg["title"]
     rep = cfg.get("replace", {})
@@ -629,7 +751,7 @@ def build_ass(words, duration, cfg, highlights, path):
             t0 = max(h["t"], last_end + 0.1)
             if t0 - h["t"] > 1.0 and h["kind"] != "price":
                 continue  # nói qua lâu rồi, bỏ để chữ khớp lời
-            if t0 > duration - 1.0:
+            if t0 > duration - 1.0 or (form_t is not None and t0 > form_t - 1.0):
                 break
             t1 = min(duration - 0.2, t0 + float(emp["duration"]))
             txt = apply_replace(ass_escape(h["text"]), rep)
@@ -639,7 +761,9 @@ def build_ass(words, duration, cfg, highlights, path):
                f"\\t(0,160,\\fscx118\\fscy118)\\t(160,280,\\fscx100\\fscy100)}}{txt}")
             last_end = t1
 
-    # Phụ đề từng cụm, từ đang nói đổi màu
+    # Phụ đề từng cụm, từ đang nói đổi màu (tắt từ lúc form cuối hiện)
+    if form_t is not None:
+        words = [w for w in words if w["s"] < form_t - 0.05]
     if sub.get("enabled") and words:
         n = max(1, int(sub.get("words_per_line", 4)))
         groups, cur = [], []
@@ -825,7 +949,14 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if highlights:
         log("Chữ nhấn: " + ", ".join(h["text"] for h in highlights[:8]))
     ass = os.path.join(tmp, "subs.ass")
-    build_ass(new_words, new_dur, cfg, highlights, ass)
+    form_t = form_time(new_words, new_dur, cfg)
+    form_png = os.path.join(tmp, "form.png")
+    if form_t is not None and not make_form_png(highlights, cfg, form_png, FONTS_DIR):
+        log("Form cuối: không nghe được thông tin nhà nên bỏ qua form")
+        form_t = None
+    elif form_t is not None:
+        log(f"Form cuối hiện từ giây {form_t:.1f}")
+    build_ass(new_words, new_dur, cfg, highlights, ass, form_t)
     out = os.path.join(workdir, "video_edit.mp4")
     ins = ["-i", base, "-i", voice_wav]
     fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
@@ -848,7 +979,15 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     grade = g.get("filter") or GRADES.get(g.get("preset", "natural"), GRADES["natural"])
     fg.append(f"[{cur}]{grade},format=yuv420p[gr]")
     cur = "gr"
+    if form_t is not None:
+        ins += ["-loop", "1", "-i", form_png]
+        fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.35:alpha=1[fm]")
+        fg.append(f"[{cur}][fm]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
+        cur = "fmo"
+        idx += 1
     lg = cfg["logo"]
+    if lg.get("file") and not os.path.isabs(lg["file"]) and os.path.exists(os.path.join(HERE, lg["file"])):
+        lg["file"] = os.path.join(HERE, lg["file"])
     if lg.get("file") and os.path.exists(lg["file"]):
         ins += ["-loop", "1", "-i", lg["file"]]
         op = float(lg.get("opacity", 0.4))
