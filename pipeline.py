@@ -655,6 +655,11 @@ def plan_cuts(words, total, cfg, log):
             else:
                 segs.append((s, e))
         segs = [(s, e) for s, e in segs if e - s >= 0.12]
+        span = sum(e - s for s, e in segs)
+        # Whisper "nghe nhầm" (tiếng ồn/nhạc) cho mốc thời gian dồn cục → đừng cắt mất cả video
+        if total > 4 and (span < 0.3 * total or len(kept) / max(span, 0.1) > 8):
+            log("Mốc thời gian lời nói không tin cậy, giữ nguyên độ dài video")
+            segs = [(0.0, total)]
     # đổi thời gian từ sang dòng thời gian mới
     out, offset = [], 0.0
     bounds = []
