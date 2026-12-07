@@ -48,7 +48,11 @@ def download_local(url, dest, log):
     if not rel.startswith("test/"):
         raise RuntimeError("Chỉ chạy thử được với thư mục test/")
     shutil.copytree(rel, dest, dirs_exist_ok=True)
-    return [os.path.join(r, n) for r, _, ns in os.walk(dest) for n in ns]
+    files = [os.path.join(r, n) for r, _, ns in os.walk(dest) for n in ns]
+    plan = pipeline.plan_eva_folder([os.path.relpath(f, dest) for f in files], log)
+    if plan:
+        return files, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]]
+    return files, None, None
 
 
 def main():

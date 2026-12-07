@@ -279,27 +279,85 @@ def strip_accents(s):
 
 
 # ------------------------------------------------------------ download ----
+def _natkey(s):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", strip_accents(s))]
+
+
+def _folders(rel):
+    return [strip_accents(x) for x in rel.replace("\\", "/").split("/")[:-1]]
+
+
+def plan_eva_folder(rels, log):
+    """Cấu trúc thư mục căn kiểu EVA:
+    <căn>/Video review/*.mov  -> lấy 1 video (tên nhỏ nhất = quay sớm nhất)
+    <căn>/Source/*            -> cảnh trám (video + ảnh)
+    <căn>/Video gốc/          -> không đụng tới
+    <căn>/IMG_xxxx.PNG        -> ảnh tin đăng, không dùng làm cảnh trám
+    Trả về (voice_rel, filler_rels) hoặc None nếu không phải cấu trúc này."""
+    media = [r for r in rels if os.path.splitext(r)[1].lower() in VIDEO_EXT | AUDIO_EXT | IMAGE_EXT]
+    skip = lambda r: any("video goc" in f or f in ("goc", "da edit", "thanh pham") for f in _folders(r))
+    media = [r for r in media if not skip(r)]
+    review = [r for r in media if any("review" in f for f in _folders(r))
+              and os.path.splitext(r)[1].lower() in VIDEO_EXT | AUDIO_EXT]
+    if not review:
+        return None
+    review.sort(key=_natkey)
+    voice = review[0]
+    fill = [r for r in media if r not in review
+            and any(any(w in f for w in FILLER_WORDS) for f in _folders(r))]
+    fill.sort(key=_natkey)
+    log(f"Cấu trúc EVA: {len(review)} video review, lấy video đầu tiên '{os.path.basename(voice)}'"
+        + (f" (còn {len(review) - 1} video chờ lần sau)" if len(review) > 1 else "")
+        + f" · {len(fill)} cảnh trám trong Source")
+    return voice, fill
+
+
 def download_drive(url, dest, log):
+    """Tải từ Drive. Trả về (danh sách tệp, voice hoặc None, danh sách cảnh trám hoặc None)."""
     import gdown
     os.makedirs(dest, exist_ok=True)
-    if "/folders/" in url:
-        files = gdown.download_folder(url=url, output=dest, quiet=True, remaining_ok=True,
-                                      use_cookies=False)
-        if not files:
-            raise RuntimeError("Không tải được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
-    else:
+    if "/folders/" not in url:
         out = gdown.download(url=url, output=dest + "/", quiet=True, fuzzy=True, use_cookies=False)
         if not out:
             raise RuntimeError("Không tải được tệp. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
-    found = []
-    for root, _, names in os.walk(dest):
-        for n in names:
-            found.append(os.path.join(root, n))
-    log(f"Đã tải {len(found)} tệp từ Drive")
-    return found
+        return [out], None, None
+    listing = gdown.download_folder(url=url, output=dest, quiet=True, remaining_ok=True,
+                                    use_cookies=False, skip_download=True)
+    if not listing:
+        raise RuntimeError("Không đọc được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
+    items = {os.path.relpath(it.local_path, dest): it for it in listing}
+    plan = plan_eva_folder(list(items), log)
+    want = [plan[0]] + plan[1] if plan else list(items)
+    got = []
+    for rel in want:
+        it = items[rel]
+        os.makedirs(os.path.dirname(it.local_path), exist_ok=True)
+        out = gdown.download(id=it.id, output=it.local_path, quiet=True, use_cookies=False)
+        if not out:
+            raise RuntimeError(f"Không tải được tệp '{rel}'. Kiểm tra quyền chia sẻ.")
+        got.append(it.local_path)
+    log(f"Đã tải {len(got)} tệp từ Drive")
+    if plan:
+        return got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]]
+    return got, None, None
 
 
-def classify(files, log):
+def heic_to_jpg(path, log):
+    """Ảnh iPhone .HEIC -> .jpg để ffmpeg đọc được."""
+    try:
+        import pillow_heif
+        from PIL import Image
+        pillow_heif.register_heif_opener()
+        out = os.path.splitext(path)[0] + ".jpg"
+        with Image.open(path) as im:
+            im.convert("RGB").save(out, quality=95)
+        return out
+    except Exception as e:  # noqa
+        log(f"Bỏ qua ảnh HEIC không đọc được: {os.path.basename(path)} ({e})")
+        return None
+
+
+def classify(files, log, voice_hint=None, filler_hint=None):
     media = []
     for f in sorted(files):
         ext = os.path.splitext(f)[1].lower()
@@ -311,6 +369,10 @@ def classify(files, log):
     for f in media:
         ext = os.path.splitext(f)[1].lower()
         if ext in IMAGE_EXT:
+            if ext in (".heic", ".heif"):
+                f = heic_to_jpg(f, log)
+                if not f:
+                    continue
             infos[f] = {"kind": "image"}
             continue
         try:
@@ -328,6 +390,12 @@ def classify(files, log):
     cands = [f for f, i in infos.items() if i["kind"] in ("audio", "video") and i.get("audio")]
     if not cands:
         raise RuntimeError("Không tìm thấy voice gốc (tệp có tiếng nói).")
+    if voice_hint and voice_hint in infos:
+        hint = [os.path.splitext(f)[0] + ".jpg" if f.lower().endswith((".heic", ".heif")) else f
+                for f in (filler_hint or [])]
+        fl = [(f, infos[f]) for f in hint if f in infos and infos[f]["kind"] in ("video", "image")]
+        log(f"Voice gốc: {os.path.basename(voice_hint)} ({infos[voice_hint]['duration']:.0f}s) · Cảnh trám: {len(fl)} tệp")
+        return voice_hint, infos[voice_hint], fl
     named = [f for f in cands if score(f)[0] and not score(f)[1]]
     audios = [f for f in cands if infos[f]["kind"] == "audio"]
     pool = named or audios or cands
@@ -631,8 +699,9 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     log("Skill đang dùng: " + cfg["name"])
     src = os.path.join(workdir, "src")
     os.makedirs(os.path.join(workdir, "tmp"), exist_ok=True)
-    files = download_drive(drive_url, src, log)
-    voice, vinfo, fillers = classify(files, log)
+    res = download_drive(drive_url, src, log)
+    files, vh, fh = res if isinstance(res, tuple) else (res, None, None)
+    voice, vinfo, fillers = classify(files, log, vh, fh)
     max_min = float(os.environ.get("MAX_VOICE_MINUTES", "15"))
     if vinfo["duration"] > max_min * 60:
         raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
