@@ -1,0 +1,301 @@
+"""Đọc THÔNG TIN CĂN NHÀ trong thư mục Drive (ảnh tin đăng IMG_xxxx.PNG, tệp .txt/.md)
+để làm 3 dòng tiêu đề, form cuối, khung giá... cho đúng với tin đăng (không chỉ dựa vào lời nói).
+
+Không bao giờ lấy số nhà hay số điện thoại.
+"""
+import os
+import re
+import subprocess
+import unicodedata
+
+NUM = r"(\d+(?:[.,]\d+)?)"
+
+# Quận / huyện / TP Thủ Đức của TP.HCM (tên có dấu chuẩn)
+DISTRICTS = ["Tân Phú", "Tân Bình", "Bình Tân", "Bình Thạnh", "Gò Vấp", "Phú Nhuận", "Thủ Đức",
+             "Bình Chánh", "Hóc Môn", "Củ Chi", "Nhà Bè", "Cần Giờ"]
+
+# (mẫu tìm, dòng tiêu đề giữa, nhãn loại nhà trong form). Ưu tiên từ trên xuống.
+STRONG = [
+    (r"mặt tiền kinh doanh|\bmtkd\b", "MẶT TIỀN KINH DOANH", "MẶT TIỀN KD"),
+    (r"mặt tiền đường\s*(\d+)\s*m\b", "MẶT TIỀN ĐƯỜNG {0}M", "MẶT TIỀN"),
+    (r"lô góc|căn góc|2 mặt tiền|hai mặt tiền", "CĂN GÓC 2 MẶT TIỀN", "CĂN GÓC"),
+    (r"mặt tiền|mặt phố", "NHÀ MẶT TIỀN", "MẶT TIỀN"),
+    (r"hẻm xe hơi|\bhxh\b|hẻm ô tô|ô tô tránh|xe hơi tránh", "HẺM XE HƠI", "HẺM XE HƠI"),
+    (r"xe hơi ngủ trong nhà|ô tô ngủ trong nhà", "XE HƠI NGỦ TRONG NHÀ", "HẺM XE HƠI"),
+    (r"lô đất|đất nền|đất trống", "LÔ ĐẤT ĐẸP", "ĐẤT"),
+    (r"dòng tiền|cho thuê", "NHÀ DÒNG TIỀN", "DÒNG TIỀN"),
+]
+EXTRAS = [(r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
+          (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô")]
+
+
+def strip_accents(s):
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.replace("đ", "d").replace("Đ", "D")
+
+
+def _f(x):
+    return float(x.replace(",", "."))
+
+
+def _fmt(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+# ------------------------------------------------------------ đọc tệp ----
+def ocr_image(path, log=None):
+    """Đọc chữ trong ảnh tin đăng bằng Tesseract tiếng Việt."""
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        im.load()
+        src = path
+        if im.width < 1000:  # ảnh nhỏ: phóng to cho OCR đọc rõ
+            src = path + ".ocr.png"
+            im.convert("RGB").resize((im.width * 2, im.height * 2)).save(src)
+        elif path.lower().endswith((".heic", ".heif", ".webp")):
+            src = path + ".ocr.png"
+            im.convert("RGB").save(src)
+        r = subprocess.run(["tesseract", src, "-", "-l", "vie+eng"], capture_output=True, text=True, timeout=120)
+        return r.stdout
+    except Exception as e:  # noqa: BLE001
+        if log:
+            log(f"Thông tin căn: không đọc được ảnh {os.path.basename(path)} ({e})")
+        return ""
+
+
+def read_texts(paths, log=None):
+    parts = []
+    for p in paths or []:
+        ext = os.path.splitext(p)[1].lower()
+        if ext in (".txt", ".md"):
+            try:
+                with open(p, encoding="utf-8", errors="ignore") as f:
+                    parts.append(f.read())
+            except OSError:
+                pass
+        elif ext in (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"):
+            parts.append(ocr_image(p, log))
+    text = "\n".join(parts)
+    # OCR hay đọc nhầm chữ O thành số 0 trong con số (2Om, O3/11)
+    text = re.sub(r"(?<=\d)[Oo](?=[\dm\s/.,])", "0", text)
+    text = re.sub(r"(?<=[\s(])[Oo](?=\d)", "0", text)
+    return text
+
+
+# ----------------------------------------------------------- tách ý ----
+def _price(low):
+    # 1) ngay sau chữ "giá"
+    for m in re.finditer(r"giá[^\d\n]{0,25}" + NUM + r"\s*(?:tỷ|tỉ|ty)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+        return _val(m)
+    # 2) mọi "N tỷ", bỏ "giảm 1 tỷ", lấy số hay gặp nhất (bằng nhau thì số lớn nhất)
+    cands = []
+    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+        before = low[max(0, m.start() - 18):m.start()]
+        if re.search(r"giảm|bớt|hạ|chênh|lỗ", before):
+            continue
+        cands.append(_val(m))
+    if not cands:
+        return None
+    return max(set(cands), key=lambda v: (cands.count(v), v))
+
+
+def _val(m):
+    v = _f(m.group(1))
+    if m.group(2):
+        v += int(m.group(2)) / (10 ** len(m.group(2)))
+    return round(v, 2)
+
+
+def _street(text):
+    """Tên đường sau chữ 'đường/phố/mặt tiền': từ viết hoa hoặc mã chữ+số (S1, D2), dừng ở số thuần."""
+    stop = {"mọi", "và", "có", "nhà", "giá", "quận", "phường", "thông", "lên", "ra", "vào", "rộng", "nhựa"}
+    found = []
+    for m in re.finditer(r"(?i)\b(đường|phố)[ \t]+([^\n,.;:()\-–]+)", text):
+        toks = []
+        for t in m.group(2).split():
+            tl = t.lower()
+            if tl in stop or re.fullmatch(r"\d+([.,]\d+)?m?", tl) or tl in ("số",):
+                break
+            if t[0].isupper() or (re.search(r"[A-Za-z]", t) and re.search(r"\d", t)):
+                toks.append(t)
+            else:
+                break
+            if len(toks) >= 4:
+                break
+        if not toks:
+            continue
+        name = " ".join(toks)
+        if len(name) < 2 or name.upper() == name and len(name) > 12:  # bỏ dòng tiêu đề in hoa dài
+            continue
+        found.append(name)
+    if not found:
+        return None
+    return max(set(found), key=lambda n: (found.count(n), -len(n)))
+
+
+def _district(text):
+    low = strip_accents(text).lower()
+    m = re.search(r"\b(?:quan|q\.?)\s*(\d{1,2})\b", low)
+    hits = []
+    for d in DISTRICTS:
+        k = strip_accents(d).lower()
+        for mm in re.finditer(r"\b" + re.escape(k) + r"\b", low):
+            hits.append((mm.start(), d))
+    if hits:
+        cnt = {}
+        for _, d in hits:
+            cnt[d] = cnt.get(d, 0) + 1
+        return max(cnt, key=lambda d: (cnt[d], -min(p for p, x in hits if x == d)))
+    if m and 1 <= int(m.group(1)) <= 12:
+        return m.group(1)
+    return None
+
+
+def _ward(text, district):
+    m = re.search(r"(?:\bphường|\bP\.)\s*((?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*\s?){1,3}|\d{1,2})", text)
+    if m:
+        w = m.group(1).strip()
+        if not district or strip_accents(w).lower() != strip_accents(district).lower():
+            return w
+    # dạng mã tin: "... <Phường> <Quận>" ngay trước tên quận
+    if district:
+        m = re.search(r"((?:[A-ZĐ][a-zà-ỹđ]+\s){1,2})" + re.escape(district), text)
+        if m:
+            w = m.group(1).strip()
+            if strip_accents(w).lower() not in ("quan", "q", "huyen") and len(w.split()) <= 2:
+                return w
+    return None
+
+
+def _floors(low):
+    m = re.search(r"(\d)\s*trệt(?:[^\n]{0,8}?(\d)\s*lửng)?(?:[^\n]{0,8}?(\d)\s*lầu)?", low)
+    if m and (m.group(2) or m.group(3)):
+        n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)
+        parts = ["1 Trệt"] + (["Lửng"] if m.group(2) else []) + ([f"{m.group(3)} Lầu"] if m.group(3) else [])
+        return n, " • ".join(parts)
+    m = re.search(r"\b(\d{1,2})\s*tầng", low)
+    if m and 1 <= int(m.group(1)) <= 15:
+        return int(m.group(1)), None
+    return None, None
+
+
+def parse_facts(text):
+    """Thông tin căn nhà từ tin đăng: đường, phường, quận, kích thước, diện tích, tầng, phòng ngủ, giá,
+    điểm mạnh (dòng tiêu đề giữa), loại nhà (chữ đỏ ở form), điểm cộng."""
+    if not text or not text.strip():
+        return {}
+    low = text.lower()
+    F = {}
+    p = _price(low)
+    if p:
+        F["price"] = p
+    m = re.search(r"(?:diện tích|dt|ngang)[^\n\d]{0,12}" + NUM + r"\s*m?\s*[x×*]\s*" + NUM, low) or \
+        re.search(NUM + r"\s*m?\s*[x×*]\s*" + NUM + r"\s*m\b", low) or re.search(NUM + r"\s*[x×*]\s*" + NUM, low)
+    if m:
+        a, b = _f(m.group(1)), _f(m.group(2))
+        if 2 <= a <= 40 and 4 <= b <= 120:
+            F["dims"] = (a, b)
+    m = re.search(r"(?:công nhận|cn|diện tích|dt)[^\n\d]{0,10}" + NUM + r"\s*(?:m2|m²|mét vuông)", low) or \
+        re.search(NUM + r"\s*(?:m2|m²|mét vuông)", low)
+    if m:
+        v = _f(m.group(1))
+        if 10 <= v <= 5000:
+            F["area"] = v
+    n, struct = _floors(low)
+    if n:
+        F["floors"] = n
+    if struct:
+        F["structure"] = struct
+    m = re.search(r"(\d{1,2})\s*(?:pn\b|phòng ngủ)", low)
+    if m:
+        F["rooms"] = int(m.group(1))
+    st = _street(text)
+    if st:
+        F["street"] = st
+    di = _district(text)
+    if di:
+        F["district"] = di
+    wd = _ward(text, di)
+    if wd:
+        F["ward"] = wd
+    for pat, label, loai in STRONG:
+        m = re.search(pat, low)
+        if m:
+            F["strong"] = label.format(*m.groups()).upper()
+            F["loai"] = loai
+            break
+    F["extras"] = [lab for pat, lab in EXTRAS if re.search(pat, low)][:2]
+    return F
+
+
+def describe(F):
+    """1 dòng cho nhật ký (không có số nhà, số điện thoại)."""
+    bits = []
+    if F.get("street"):
+        bits.append("Đường " + F["street"])
+    if F.get("ward"):
+        bits.append("P." + F["ward"])
+    if F.get("district"):
+        bits.append(("Quận " if F["district"].isdigit() else "") + F["district"])
+    if F.get("dims"):
+        bits.append(f"{_fmt(F['dims'][0])}x{_fmt(F['dims'][1])}m")
+    if F.get("area"):
+        bits.append(f"{_fmt(F['area'])}m²")
+    if F.get("floors"):
+        bits.append(f"{F['floors']} tầng")
+    if F.get("rooms"):
+        bits.append(f"{F['rooms']}PN")
+    if F.get("price"):
+        bits.append(f"giá {_fmt(F['price'])} tỷ")
+    if F.get("strong"):
+        bits.append(F["strong"])
+    return ", ".join(bits)
+
+
+def to_highlights(F):
+    """Đổi thông tin tin đăng sang dạng 'chữ nhấn' của pipeline (chưa có mốc giờ: t = None)."""
+    H = []
+    def add(kind, text, **kw):
+        H.append(dict(kind=kind, t=None, text=text, src="info", **kw))
+    if F.get("street"):
+        add("street", "Đường " + F["street"])
+    if F.get("district"):
+        add("district", "Quận " + F["district"])
+    if F.get("ward"):
+        add("ward", "Phường " + F["ward"])
+    if F.get("dims"):
+        add("dims", f"{_fmt(F['dims'][0])}x{_fmt(F['dims'][1])}m")
+    if F.get("area"):
+        add("area", f"{_fmt(F['area'])} m²")
+    if F.get("floors"):
+        add("floors", f"{F['floors']} Tầng", value=F["floors"], structure=F.get("structure"))
+    if F.get("rooms"):
+        add("rooms", f"{F['rooms']} Phòng ngủ")
+    if F.get("price"):
+        add("price", f"{_fmt(F['price'])} Ty", value=F["price"])
+    if F.get("strong"):
+        add("strong", F["strong"], loai=F.get("loai", ""))
+    if F.get("extras"):
+        add("extras", " • ".join(F["extras"]))
+    return H
+
+
+def merge(speech, F):
+    """Thông tin tin đăng THẮNG lời nói (giá mới nhất, tên đường đúng chính tả), nhưng giữ mốc giờ
+    người review nói tới ý đó để khung giá / thẻ / bản đồ hiện đúng lúc."""
+    if not F:
+        return speech
+    info = to_highlights(F)
+    kinds = {h["kind"] for h in info}
+    out = [h for h in speech if h["kind"] not in kinds and not (h["kind"] == "district" and
+                                                               h["text"].lower().startswith("phường"))]
+    for h in info:
+        times = [s["t"] for s in speech if s["kind"] == h["kind"]]
+        if h["kind"] == "ward":
+            times = [s["t"] for s in speech if s["kind"] == "district" and s["text"].lower().startswith("phường")]
+        h["t"] = times[0] if times else 0.0
+        out.append(h)
+    out.sort(key=lambda x: x["t"])
+    return out

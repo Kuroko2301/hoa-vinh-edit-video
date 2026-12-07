@@ -117,7 +117,8 @@ def download_local(url, dest, log):
     files = [os.path.join(r, n) for r, _, ns in os.walk(dest) for n in ns]
     plan = pipeline.plan_eva_folder([os.path.relpath(f, dest) for f in files], log)
     if plan:
-        return files, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]]
+        return (files, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
+                [os.path.join(dest, r) for r in plan[2]])
     return files, None, None
 
 

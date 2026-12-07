@@ -588,3 +588,221 @@ def sfx_events(scfg, times, dirs):
         picked.append((t, p, db, trim))
     picked.sort()
     return picked
+
+
+# ================================================= form cuối kiểu EVA =====
+YUNET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "yunet.onnx")
+
+
+def face_top(video, times, W=1080, H=1920):
+    """Đỉnh đầu người nói (px, khung 1080x1920) ở các giây đã cho; None nếu không thấy mặt / lỗi."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:  # noqa: BLE001
+        return None
+    w2, h2 = W // 2, H // 2
+    det = casc = None
+    try:
+        if os.path.exists(YUNET) and hasattr(cv2, "FaceDetectorYN"):
+            det = cv2.FaceDetectorYN.create(YUNET, "", (w2, h2), 0.7, 0.3, 50)
+        elif hasattr(cv2, "CascadeClassifier"):
+            casc = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    tops = []
+    for t in times:
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, t):.2f}", "-i", video, "-frames:v", "1",
+                                "-vf", f"scale={w2}:{h2}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                               capture_output=True)
+            if len(r.stdout) < w2 * h2 * 3:
+                continue
+            img = np.frombuffer(r.stdout[:w2 * h2 * 3], np.uint8).reshape(h2, w2, 3).copy()
+            if det is not None:
+                _, faces = det.detect(img)
+                boxes = [] if faces is None else [f[:4] for f in faces]
+            else:
+                g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                boxes = casc.detectMultiScale(g, 1.1, 5, minSize=(40, 40))
+            for (x, y, bw, bh) in boxes:
+                tops.append(int((y - bh * 0.45) * 2))  # cộng phần tóc trên trán
+        except Exception:  # noqa: BLE001
+            continue
+    return min(tops) if tops else None
+
+
+def _vfont(path, size, weight="Black"):
+    f = pil_font(path, size)
+    try:
+        if f.get_variation_names():
+            f.set_variation_by_name(weight)
+    except Exception:  # noqa: BLE001
+        pass
+    return f
+
+
+def _fitv(path, text, size, max_w, weight="Black"):
+    f = _vfont(path, size, weight)
+    while size > 18 and f.getlength(text) > max_w:
+        size -= 3
+        f = _vfont(path, size, weight)
+    return f
+
+
+def _styled(img, xy, text, font, style):
+    """Chữ kiểu sprite của Di: r5 (đỏ viền trắng, quầng hồng), y7 (vàng viền đen, quầng vàng),
+    y2 (vàng nổi khối đen 3D), n8 (neon đỏ, lõi trắng)."""
+    from PIL import Image, ImageDraw, ImageFilter
+    W, H = img.size
+    x, y = xy
+    def layer():
+        return Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if style == "r5":
+        g = layer()
+        ImageDraw.Draw(g).text((x, y), text, font=font, fill=(255, 77, 141, 255), anchor="mm",
+                               stroke_width=max(3, font.size // 14), stroke_fill=(255, 77, 141, 255))
+        img.alpha_composite(g.filter(ImageFilter.GaussianBlur(10)))
+        ImageDraw.Draw(img).text((x, y), text, font=font, fill=(225, 29, 42, 255), anchor="mm",
+                                 stroke_width=max(3, font.size // 16), stroke_fill=(255, 255, 255, 255))
+    elif style == "y7":
+        g = layer()
+        ImageDraw.Draw(g).text((x, y), text, font=font, fill=(255, 214, 0, 200), anchor="mm",
+                               stroke_width=max(4, font.size // 8), stroke_fill=(255, 200, 0, 170))
+        img.alpha_composite(g.filter(ImageFilter.GaussianBlur(12)))
+        ImageDraw.Draw(img).text((x, y), text, font=font, fill=(255, 224, 0, 255), anchor="mm",
+                                 stroke_width=max(3, font.size // 10), stroke_fill=(0, 0, 0, 255))
+    elif style == "y2":
+        d = ImageDraw.Draw(img)
+        sw = max(4, font.size // 16)
+        for k in range(2, 17, 2):
+            d.text((x + k * font.size / 128, y + k * font.size / 128), text, font=font, fill=(0, 0, 0, 255),
+                   anchor="mm", stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+        d.text((x, y), text, font=font, fill=(0, 0, 0, 255), anchor="mm", stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+        d.text((x, y), text, font=font, fill=(255, 214, 0, 255), anchor="mm", stroke_width=1,
+               stroke_fill=(255, 243, 160, 255))
+    elif style == "n8":
+        for blur, a in ((40, 200), (22, 230), (8, 255)):
+            g = layer()
+            ImageDraw.Draw(g).text((x, y), text, font=font, fill=(0, 0, 0, 0), anchor="mm",
+                                   stroke_width=max(4, font.size // 12), stroke_fill=(255, 26, 46, a))
+            img.alpha_composite(g.filter(ImageFilter.GaussianBlur(blur // 2)))
+        ImageDraw.Draw(img).text((x, y), text, font=font, fill=(255, 255, 255, 255), anchor="mm",
+                                 stroke_width=max(4, font.size // 14), stroke_fill=(255, 26, 46, 255))
+        ImageDraw.Draw(img).text((x, y), text, font=font, fill=(255, 255, 255, 255), anchor="mm",
+                                 stroke_width=1, stroke_fill=(255, 214, 218, 255))
+    else:
+        ImageDraw.Draw(img).text((x, y), text, font=font, fill=(255, 255, 255, 255), anchor="mm",
+                                 stroke_width=4, stroke_fill=(0, 0, 0, 255))
+
+
+def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log=print):
+    """Form cuối đúng bố cục mẫu Di duyệt (vv/overlay.py): khung 900px ở x=90, y=420;
+    ô trái QUẬN, trên phải đường • phường, giữa 3 dòng vàng, dưới khung giá thật, dưới nữa loại nhà đỏ."""
+    from PIL import Image
+    f = cfg.get("form") or {}
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    di = last_of(highlights, "district")
+    if di and di["text"].lower().startswith("phường"):
+        di = None
+    wd = last_of(highlights, "ward")
+    st = last_of(highlights, "street")
+    pr = last_of(highlights, "price")
+    dims = last_of(highlights, "dims")
+    area = last_of(highlights, "area")
+    fl = last_of(highlights, "floors")
+    rooms = last_of(highlights, "rooms")
+    dirn = last_of(highlights, "direction")
+    strong = last_of(highlights, "strong")
+    extras_h = last_of(highlights, "extras")
+    if not (di or st or pr or dims or fl):
+        return False
+    fr = Image.open(frame_path).convert("RGBA")
+    FW = int(f.get("width", 900))
+    fr = fr.resize((FW, int(fr.height * FW / fr.width)), Image.LANCZOS)
+    FX = (W - FW) // 2
+    FY = int(f.get("y", 420))
+    if FY > 700:  # skill cũ ghi y=900 cho kiểu thẻ cũ; mẫu EVA đặt khung ở y=420
+        FY = 420
+    sc = FW / 900.0
+    def geo(fy):
+        vx = FX + int((898 - 83) / 2394 * FW)
+        ht = fy + int((372 - 59) / 1224 * fr.height)
+        hb = fy + int((1240 - 59) / 1224 * fr.height)
+        return vx, ht, hb
+    VX, HT, HB = geo(FY)
+    loai = f.get("loai") or (strong.get("loai") if strong and f.get("loai_auto", True) else "")
+    loai_cy = int(f.get("loai_cy", HB + int(258 * sc)))
+    # tránh đè mặt: chữ loại nhà / giá nằm dưới khung -> nếu chạm đỉnh đầu thì dời cả form lên, không được thì bỏ chữ loại
+    if face_y is not None:
+        bottom = (loai_cy + int(60 * sc)) if loai else (HB + int(92 * sc) + int(70 * sc))
+        if bottom > face_y - 20:
+            shift = bottom - (face_y - 20)
+            newFY = max(230, FY - shift)
+            FY_shift = FY - newFY
+            FY = newFY
+            VX, HT, HB = geo(FY)
+            loai_cy -= FY_shift
+            bottom -= FY_shift
+            if loai and bottom > face_y - 20:
+                log("Form cuối: chữ loại nhà sẽ đè mặt nên bỏ")
+                loai = ""
+            log(f"Form cuối: dời lên {FY_shift}px để không đè mặt")
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    img.alpha_composite(fr, (FX, FY))
+    PH = find_font(font_dirs, ("Phudu-Variable.ttf", "Phudu"))
+    MO = find_font(font_dirs, ("Montserrat-Black.ttf", "Montserrat_900Black.ttf", "Montserrat"))
+    DG = find_font(font_dirs, ("DelaGothicOne-Regular.ttf", "DelaGothic"))
+    BU = find_font(font_dirs, ("Bungee-Regular.ttf", "Bungee"))
+    # ô trái: tên quận, mỗi chữ 1 dòng
+    if di:
+        name = strip_kind(di["text"]).upper()
+        words = name.split() if not name.isdigit() else ["QUẬN", name]
+        cell_w = VX - FX - int(36 * sc)
+        cell_h = HB - FY - int(30 * sc)
+        size = int(112 * sc)
+        fnt = _fitv(PH, max(words, key=len), size, cell_w)
+        while fnt.size * 1.02 * len(words) > cell_h and fnt.size > 30:
+            fnt = _vfont(PH, fnt.size - 4)
+        cx, cy = (FX + VX) // 2, (FY + HB) // 2 - int(10 * sc)
+        lh = int(fnt.size * 1.02)
+        y0 = cy - lh * (len(words) - 1) / 2
+        for i, wd_ in enumerate(words):
+            _styled(img, (cx, int(y0 + i * lh)), wd_, fnt, "r5")
+    # trên phải: Đường • P.Phường
+    top = " • ".join(x for x in [st["text"] if st else "",
+                                 ("P." + strip_kind(wd["text"])) if wd else ""] if x)
+    rw = FX + FW - VX - int(30 * sc)
+    if top:
+        _styled(img, ((VX + FX + FW) // 2 + int(8 * sc), HT - int(62 * sc)), top,
+                _fitv(PH, top, int(42 * sc), rw), "r5")
+    # giữa: 3 dòng vàng
+    l1 = dims["text"].replace("x", "m x ") if dims else ""
+    l2 = " • ".join(x for x in [area["text"].replace(" m²", "m²") if area else "",
+                                (extras_h["text"].split(" • ")[0] if extras_h else "") or (dirn["text"] if dirn else "")] if x)
+    struct = fl.get("structure") if fl else None
+    l3 = " • ".join(x for x in [struct or (fl["text"] if fl else ""),
+                                (rooms["text"].replace(" Phòng ngủ", "PN") if rooms else "")] if x)
+    lines = [(t, s) for t, s in ((l1, 62), (l2, 48), (l3, 48)) if t]
+    if lines:
+        fonts = [_fitv(MO, t, int(s * sc), rw) for t, s in lines]
+        gap = int(6 * sc)
+        tot = sum(int(fn.size * 1.15) for fn in fonts) + gap * (len(fonts) - 1)
+        y = (HT + HB) // 2 + int(6 * sc) - tot // 2
+        for (t, _), fn in zip(lines, fonts):
+            hgt = int(fn.size * 1.15)
+            _styled(img, ((VX + FX + FW) // 2, y + hgt // 2), t, fn, "y7")
+            y += hgt + gap
+    # giá thật
+    if pr:
+        rep = cfg.get("replace") or {}
+        txt = pr["text"]
+        for a, b in rep.items():
+            txt = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(a) + r"(?![\wÀ-ỹ])", b, txt)
+        _styled(img, (W // 2, HB + int(92 * sc)), txt, _fitv(DG, txt, int(128 * sc), FW), "y2")
+    if loai:
+        _styled(img, (W // 2, loai_cy), loai.upper(), _fitv(BU, loai.upper(), int(100 * sc), FW), "n8")
+    img.save(path)
+    return True

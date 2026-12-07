@@ -486,10 +486,16 @@ def plan_eva_folder(rels, log):
     fill = [r for r in media if r not in review
             and any(any(w in f for w in FILLER_WORDS) for f in _folders(r))]
     fill.sort(key=_natkey)
+    # Thông tin căn: ảnh tin đăng (IMG_xxxx.PNG ở gốc thư mục căn) + tệp chữ .txt/.md
+    info = [r for r in rels if r not in review and r not in fill and not skip(r)
+            and (os.path.splitext(r)[1].lower() in (".txt", ".md")
+                 or (os.path.splitext(r)[1].lower() in IMAGE_EXT and not _folders(r)))]
+    info.sort(key=_natkey)
     log(f"Cấu trúc EVA: {len(review)} video review, lấy video đầu tiên '{os.path.basename(voice)}'"
         + (f" (còn {len(review) - 1} video chờ lần sau)" if len(review) > 1 else "")
-        + f" · {len(fill)} cảnh trám trong Source")
-    return voice, fill
+        + f" · {len(fill)} cảnh trám trong Source"
+        + (f" · {len(info)} tệp thông tin căn" if info else ""))
+    return voice, fill, info
 
 
 def download_drive(url, dest, log):
@@ -507,7 +513,7 @@ def download_drive(url, dest, log):
         raise RuntimeError("Không đọc được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
     items = {os.path.relpath(it.local_path, dest): it for it in listing}
     plan = plan_eva_folder(list(items), log)
-    want = [plan[0]] + plan[1] if plan else list(items)
+    want = [plan[0]] + plan[1] + plan[2] if plan else list(items)
     got = []
     for rel in want:
         it = items[rel]
@@ -518,7 +524,8 @@ def download_drive(url, dest, log):
         got.append(it.local_path)
     log(f"Đã tải {len(got)} tệp từ Drive")
     if plan:
-        return got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]]
+        return (got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
+                [os.path.join(dest, r) for r in plan[2]])
     return got, None, None
 
 
@@ -903,13 +910,17 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
     # Tiêu đề mở đầu
     tl = list(tit.get("lines") or [])
     if tit.get("enabled") and tit.get("auto") and not tl:
-        loc = next((h["text"] for h in highlights if h["kind"] == "district"), "")
-        if tit.get("until_form"):
-            # Kiểu Di duyệt: "📍 TÊN ĐƯỜNG • QUẬN" (bỏ chữ Đường/Quận, viết hoa)
-            st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
-            bare = [re.sub(r"^(Đường|Phố|Quận|Huyện|Phường)\s+", "", x).upper() for x in (st, loc) if x]
-            if bare:
-                loc = "📍 " + " • ".join(bare)
+        loc = next((h["text"] for h in highlights if h["kind"] == "district"
+                    and not h["text"].lower().startswith("phường")), "")
+        st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
+        # Kiểu Di duyệt: "TÊN ĐƯỜNG • QUẬN" (bỏ chữ Đường/Quận, viết hoa)
+        # Giữ chữ "Đường/Quận" khi tên là số/mã ngắn (ĐƯỜNG S1, QUẬN 7)
+        def _bare(x):
+            y = re.sub(r"^(Đường|Phố|Quận|Huyện|Phường)\s+", "", x)
+            return (x if (re.search(r"\d", y) or len(y) <= 3) else y).upper()
+        bare = [_bare(x) for x in (st, loc) if x]
+        if bare:
+            loc = " • ".join(bare)
         dims = next((h["text"] for h in highlights if h["kind"] == "dims"), "")
         fl = next((h["text"] for h in highlights if h["kind"] == "floors"), "")
         pr = next((h for h in highlights if h["kind"] == "price"), None)
@@ -917,7 +928,9 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
         if pr:
             price = f"{_fmt(pr['value'])} Ty" if tit.get("exact_price") else f"Nhỉnh {int(math.floor(pr['value']))} Ty"
         t3 = " • ".join(x for x in [dims, fl, price] if x)
-        hook = tit.get("hook", "") or (strong_point(words) if tit.get("until_form") else "")
+        strong = next((h["text"] for h in highlights if h["kind"] == "strong"), "")
+        # dòng giữa = điểm mạnh nhất của căn: ưu tiên tin đăng trong Drive, rồi lời nói, rồi câu mặc định
+        hook = tit.get("hook", "") or strong or strong_point(words) or tit.get("hook_fallback", "")
         tl = [x for x in [loc, hook, t3] if x]
     if tit.get("enabled") and tl:
         title_end = min(float(tit.get("duration", 5)), duration - 0.5)
@@ -1028,12 +1041,25 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     src = os.path.join(workdir, "src")
     os.makedirs(os.path.join(workdir, "tmp"), exist_ok=True)
     res = download_drive(drive_url, src, log)
-    files, vh, fh = res if isinstance(res, tuple) else (res, None, None)
+    if not isinstance(res, tuple):
+        res = (res, None, None)
+    files, vh, fh = res[:3]
+    info_files = res[3] if len(res) > 3 else []
+    if info_files:
+        files = [f for f in files if f not in info_files]
     voice, vinfo, fillers = classify(files, log, vh, fh)
+    facts = {}
+    if info_files:
+        import houseinfo
+        facts = houseinfo.parse_facts(houseinfo.read_texts(info_files, log))
+        if facts:
+            log("Thông tin căn (từ tin đăng trong Drive): " + houseinfo.describe(facts))
+        else:
+            log("Thông tin căn: không đọc được thông tin từ ảnh tin đăng")
     max_min = float(os.environ.get("MAX_VOICE_MINUTES", "15"))
     if vinfo["duration"] > max_min * 60:
         raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
-    _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers})
+    _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers, "facts": facts})
 
 
 def stage_transcribe(workdir, log):
@@ -1194,12 +1220,25 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     new_words, new_dur, base, voice_wav, overlays = (S["new_words"], S["new_dur"], S["base"],
                                                      S["voice_wav"], S["overlays"])
     highlights = find_highlights(new_words)
+    if S.get("facts"):
+        import houseinfo
+        highlights = houseinfo.merge(highlights, S["facts"])
     if highlights:
         log("Chữ nhấn: " + ", ".join(h["text"] for h in highlights[:8]))
     ass = os.path.join(tmp, "subs.ass")
     form_t = form_time(new_words, new_dur, cfg)
     form_png = os.path.join(tmp, "form.png")
-    if form_t is not None and not make_form_png(highlights, cfg, form_png, FONTS_DIR):
+    import extras
+    frame = cfg["form"].get("frame")
+    if frame and not os.path.isabs(frame):
+        frame = os.path.join(HERE, frame)
+    face_y = None
+    if form_t is not None and frame and os.path.exists(frame):
+        face_y = extras.face_top(base, [form_t + 0.4, form_t + 1.2, form_t + 2.0, form_t + 3.0])
+        ok = extras.make_form_eva(highlights, cfg, form_png, cfg["_fonts_dirs"], frame, face_y, log)
+    else:
+        ok = form_t is not None and make_form_png(highlights, cfg, form_png, FONTS_DIR)
+    if form_t is not None and not ok:
         log("Form cuối: không nghe được thông tin nhà nên bỏ qua form")
         form_t = None
     elif form_t is not None:
