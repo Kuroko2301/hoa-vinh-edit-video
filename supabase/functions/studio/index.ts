@@ -1,0 +1,230 @@
+// Máy chủ nhỏ của Studio Edit Video: kiểm tra đăng nhập + vai trò,
+// giữ kín mã GitHub, gọi máy edit (GitHub Actions) thay cho người dùng.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const WORKFLOW = "edit-video.yml";
+const DEFAULT_REPO = "Kuroko2301/hoa-vinh-edit-video";
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+class HttpError extends Error {
+  constructor(public status: number, msg: string) { super(msg); }
+}
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+async function setting(key: string): Promise<string | null> {
+  const { data } = await admin.from("app_settings").select("value").eq("key", key).maybeSingle();
+  return data?.value ?? null;
+}
+async function gh(path: string, init: RequestInit = {}) {
+  const token = await setting("github_token");
+  if (!token) throw new HttpError(503, "Admin chưa dán mã kết nối GitHub trong trang Quản lý.");
+  const repo = (await setting("github_repo")) || DEFAULT_REPO;
+  const url = path.startsWith("http") ? path : `https://api.github.com/repos/${repo}${path}`;
+  return fetch(url, {
+    ...init,
+    headers: {
+      Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+      Authorization: `Bearer ${token}`, "User-Agent": "studio-edit-video", ...(init.headers || {}),
+    },
+  });
+}
+
+const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/[\w\-/?=&.%]+$/;
+
+async function videoUrl(jobId: string): Promise<string | null> {
+  const r = await gh("/releases/tags/videos");
+  if (!r.ok) return null;
+  const rel = await r.json();
+  const a = (rel.assets || []).find((x: any) => x.name === `${jobId}.mp4`);
+  return a ? a.browser_download_url : null;
+}
+
+function mapSteps(steps: any[]) {
+  const st = (s: any) => s.status !== "completed" ? (s.status === "in_progress" ? "run" : "wait")
+    : s.conclusion === "success" ? "done" : s.conclusion === "skipped" ? "wait" : "error";
+  const prep = steps.filter((s) => /^(Chuẩn bị|Set up job)/.test(s.name)).map(st);
+  const prepState = !prep.length ? "wait" : prep.includes("error") ? "error"
+    : prep.every((x) => x === "done") ? "done" : prep.some((x) => x !== "wait") ? "run" : "wait";
+  return [{ name: "Chuẩn bị máy edit", state: prepState },
+    ...steps.filter((s) => /^\d\./.test(s.name)).map((s) => ({ name: s.name.replace(/^\d\.\s*/, ""), state: st(s) }))];
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    const { data: u, error: ue } = await admin.auth.getUser(jwt);
+    if (ue || !u?.user) throw new HttpError(401, "Phiên đăng nhập đã hết, bạn đăng nhập lại nha.");
+    const { data: me } = await admin.from("profiles").select("*").eq("id", u.user.id).maybeSingle();
+    if (!me) throw new HttpError(403, "Tài khoản này chưa được Admin cấp quyền.");
+    if (!me.active) throw new HttpError(403, "Tài khoản đã bị khoá. Liên hệ Admin nha.");
+    const isAdmin = me.role === "admin";
+    const body = await req.json().catch(() => ({}));
+    const action = body.action as string;
+    const needAdmin = () => { if (!isAdmin) throw new HttpError(403, "Chỉ Admin mới làm được việc này."); };
+
+    switch (action) {
+      case "me":
+        return json({ profile: me, github_ready: !!(await setting("github_token")) });
+
+      case "dispatch": {
+        const url = String(body.drive_url || "").trim();
+        if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
+        const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
+        const zips: { path: string; name: string }[] = [];
+        for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
+          const b64 = String(s.b64 || "");
+          if (b64.length > 28_000_000) throw new HttpError(400, `Skill "${s.name}" quá lớn.`);
+          const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", raw)))
+            .map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 16);
+          const path = `skills/${hash}.zip`;
+          const ex = await gh(`/contents/${path}`);
+          if (ex.status === 404) {
+            const put = await gh(`/contents/${path}`, { method: "PUT",
+              body: JSON.stringify({ message: `Thêm skill ${s.name}`, content: b64 }) });
+            if (!put.ok) throw new HttpError(502, `Không lưu được skill "${s.name}" lên GitHub.`);
+          }
+          zips.push({ path, name: String(s.name || "Skill").slice(0, 80) });
+        }
+        const jobId = "edit-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12) + "-" +
+          crypto.randomUUID().slice(0, 5);
+        const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({
+          ref: "main", return_run_details: true,
+          inputs: { job_id: jobId, drive_url: url, builtin: JSON.stringify(builtin), skills: JSON.stringify(zips) },
+        }) });
+        if (!r.ok && r.status !== 204) {
+          const j = await r.json().catch(() => ({}));
+          throw new HttpError(502, "Không gọi được máy edit: " + (j.message || r.status));
+        }
+        const runId = r.status === 200 ? ((await r.json().catch(() => ({}))).workflow_run_id ?? null) : null;
+        await admin.from("jobs").insert({ id: jobId, user_id: me.id, run_id: runId, drive_url: url,
+          skills: [...builtin, ...zips.map((z) => z.name)], status: "queued" });
+        return json({ job_id: jobId, run_id: runId });
+      }
+
+      case "status": {
+        const { data: job } = await admin.from("jobs").select("*").eq("id", String(body.job_id)).maybeSingle();
+        if (!job || (job.user_id !== me.id && !isAdmin)) throw new HttpError(404, "Không tìm thấy lượt edit này.");
+        let runId = job.run_id;
+        if (!runId) {
+          const lr = await (await gh(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`)).json();
+          const run = (lr.workflow_runs || []).find((x: any) => x.display_title === job.id);
+          if (run) { runId = run.id; await admin.from("jobs").update({ run_id: runId }).eq("id", job.id); }
+        }
+        if (!runId) return json({ job, run: null, steps: [], error: "" });
+        const run = await (await gh(`/actions/runs/${runId}`)).json();
+        const jobs = await (await gh(`/actions/runs/${runId}/jobs`)).json();
+        const j0 = jobs.jobs?.[0];
+        const steps = mapSteps(j0?.steps || []);
+        let error = "", video: string | null = job.video_url;
+        let status = run.status === "completed" ? (run.conclusion === "success" ? "done" : "error") : "running";
+        if (status === "error") {
+          error = run.conclusion === "cancelled" ? "Đã huỷ." : "Edit bị lỗi.";
+          try {
+            const an = await (await gh(`${j0.check_run_url}/annotations`)).json();
+            const m = (an || []).filter((a: any) => a.annotation_level === "failure" &&
+              !/Process completed with exit code/.test(a.message)).map((a: any) => a.message);
+            if (m.length) error = m.join("\n");
+          } catch (_) { /* bỏ qua */ }
+        }
+        if (status === "done" && !video) video = await videoUrl(job.id);
+        if (status !== job.status || video !== job.video_url) {
+          await admin.from("jobs").update({ status, video_url: video }).eq("id", job.id);
+        }
+        return json({
+          job: { ...job, status, video_url: video },
+          run: { status: run.status, conclusion: run.conclusion, started: run.run_started_at,
+            updated: run.updated_at, html_url: isAdmin ? run.html_url : null },
+          steps, error,
+        });
+      }
+
+      case "my_jobs": {
+        const { data } = await admin.from("jobs").select("id,status,video_url,skills,created_at")
+          .eq("user_id", me.id).order("created_at", { ascending: false }).limit(10);
+        return json({ jobs: data || [] });
+      }
+
+      // ---------- Admin ----------
+      case "admin_users": {
+        needAdmin();
+        const { data: users } = await admin.from("profiles").select("*").order("created_at");
+        const { data: js } = await admin.from("jobs").select("user_id");
+        const count: Record<string, number> = {};
+        (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
+        return json({ users: (users || []).map((x: any) => ({ ...x, jobs: count[x.id] || 0 })) });
+      }
+      case "admin_add": {
+        needAdmin();
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Email không hợp lệ.");
+        const role = body.role === "admin" ? "admin" : "user";
+        let id: string | undefined;
+        const c = await admin.auth.admin.createUser({ email, email_confirm: true });
+        if (c.data?.user) id = c.data.user.id;
+        else {
+          for (let page = 1; page <= 20 && !id; page++) {
+            const l = await admin.auth.admin.listUsers({ page, perPage: 200 });
+            id = l.data?.users.find((x) => x.email?.toLowerCase() === email)?.id;
+            if (!l.data?.users.length) break;
+          }
+        }
+        if (!id) throw new HttpError(500, "Không tạo được tài khoản: " + (c.error?.message || ""));
+        const { error } = await admin.from("profiles").upsert({ id, email, role, active: true,
+          display_name: String(body.display_name || "").slice(0, 60) || null });
+        if (error) throw new HttpError(500, error.message);
+        return json({ ok: true });
+      }
+      case "admin_update": {
+        needAdmin();
+        const id = String(body.id);
+        if (id === me.id) throw new HttpError(400, "Không tự đổi quyền hay khoá chính mình được.");
+        const patch: Record<string, unknown> = {};
+        if (body.role === "admin" || body.role === "user") patch.role = body.role;
+        if (typeof body.active === "boolean") patch.active = body.active;
+        if (typeof body.display_name === "string") patch.display_name = body.display_name.slice(0, 60);
+        const { error } = await admin.from("profiles").update(patch).eq("id", id);
+        if (error) throw new HttpError(500, error.message);
+        if (body.active === false) await admin.auth.admin.signOut(id).catch(() => {});
+        return json({ ok: true });
+      }
+      case "admin_delete": {
+        needAdmin();
+        const id = String(body.id);
+        if (id === me.id) throw new HttpError(400, "Không tự xoá chính mình được.");
+        const { error } = await admin.auth.admin.deleteUser(id);
+        if (error) throw new HttpError(500, error.message);
+        return json({ ok: true });
+      }
+      case "admin_settings": {
+        needAdmin();
+        if (typeof body.github_token === "string" && body.github_token.trim()) {
+          const token = body.github_token.trim();
+          const repo = (await setting("github_repo")) || DEFAULT_REPO;
+          const t = await fetch(`https://api.github.com/repos/${repo}`, { headers: {
+            Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "studio-edit-video" } });
+          const tj = await t.json().catch(() => ({}));
+          if (!t.ok || (tj.permissions && !tj.permissions.push)) throw new HttpError(400, "Mã GitHub không đúng hoặc thiếu quyền ghi vào kho.");
+          await admin.from("app_settings").upsert({ key: "github_token", value: token, updated_at: new Date().toISOString() });
+        }
+        return json({ github_ready: !!(await setting("github_token")),
+          repo: (await setting("github_repo")) || DEFAULT_REPO });
+      }
+      default:
+        throw new HttpError(400, "Yêu cầu không hợp lệ.");
+    }
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    return json({ error: e instanceof Error ? e.message : String(e) }, status);
+  }
+});

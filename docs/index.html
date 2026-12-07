@@ -91,6 +91,25 @@
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2e2326;border:1px solid var(--line);
     padding:12px 18px;border-radius:14px;font-size:15px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}
   .toast.show{opacity:1}
+  .who{display:flex;align-items:center;gap:10px;justify-content:space-between;background:#1a1315;border:1px solid var(--line);
+    border-radius:16px;padding:10px 14px;margin:-8px 0 16px;font-size:14.5px;color:var(--muted)}
+  .who b{color:var(--text)}
+  .who .tag{background:var(--maroon);color:var(--gold);border-radius:9px;padding:2px 8px;font-size:12.5px;font-weight:700;margin-left:6px}
+  .who button{background:none;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:7px 12px;font-size:14px;cursor:pointer}
+  .btn.full{width:100%;flex:none;margin-top:12px;padding:16px;font-size:17px}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .code{letter-spacing:8px;text-align:center;font-size:26px!important;font-weight:700}
+  .link{background:none;border:0;color:var(--pink);font-size:14.5px;cursor:pointer;padding:8px 0;text-decoration:underline}
+  .users{list-style:none;margin:0;padding:0}
+  .users li{border-top:1px solid var(--line);padding:12px 0;display:flex;flex-direction:column;gap:8px}
+  .users .em{font-weight:600;word-break:break-all}
+  .users .sub{color:var(--muted);font-size:13px}
+  .users .acts{display:flex;gap:8px;flex-wrap:wrap}
+  .users .acts button,.users select{background:#2a1f1c;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:8px 10px;font-size:14px}
+  .users .off .em{color:var(--muted);text-decoration:line-through}
+  .addrow{display:flex;gap:8px;margin-top:10px}
+  .addrow select{background:#151012;border:1.5px solid var(--line);color:var(--text);border-radius:14px;padding:0 10px;font-size:16px}
+  .ok{color:var(--ok);font-size:14.5px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -104,18 +123,29 @@
     </button>
   </header>
 
+  <section class="card" id="login" hidden>
+    <div class="ttl"><div class="num">🔐</div><h2>Đăng nhập</h2></div>
+    <div id="step-email">
+      <input id="email" type="text" inputmode="email" autocomplete="email" placeholder="Nhập Gmail của bạn">
+      <button class="btn p full" id="sendcode">Gửi mã đăng nhập</button>
+      <p class="hint">Mã gồm các con số sẽ được gửi về Gmail. Chỉ Gmail đã được <b>Admin cấp quyền</b> mới đăng nhập được.</p>
+    </div>
+    <div id="step-code" hidden>
+      <p class="hint" style="margin-top:0">Đã gửi mã về <b id="sentto"></b>. Mở Gmail (xem cả mục Spam/Quảng cáo) rồi nhập mã vào đây:</p>
+      <input id="code" class="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="••••••">
+      <button class="btn p full" id="verify">Đăng nhập</button>
+      <button class="link" id="back">← Đổi Gmail / gửi lại mã</button>
+    </div>
+    <div class="err" id="loginerr"></div>
+  </section>
+
+  <div id="app" hidden>
+  <div class="who"><span>Xin chào <b id="myname"></b><span class="tag" id="myrole"></span></span><button id="logout">Đăng xuất</button></div>
+
   <section class="card">
     <div class="ttl"><div class="num">1</div><h2>Link Drive chứa video</h2></div>
     <input id="link" type="url" inputmode="url" autocomplete="off" placeholder="Dán link thư mục Google Drive">
     <p class="hint">Dán link <b>thư mục căn</b> (có <b>Video review</b> + <b>Source</b>, AI lấy video review đầu tiên) hoặc thư mục voice gốc + cảnh trám. Nhớ mở quyền <b>“Bất kỳ ai có đường liên kết”</b> để AI đọc được.</p>
-    <div class="pw" id="pwbox" hidden>
-      <input id="pw" type="password" autocomplete="off" placeholder="Dán mã kết nối GitHub (github_pat_...)">
-      <p class="hint">Chỉ cần dán <b>1 lần</b>, mã được lưu riêng trên máy này. Ai có mã này mới edit được.</p>
-      <div id="repobox" hidden style="display:flex;gap:8px;margin-top:10px">
-        <input id="owner" type="text" placeholder="Tên GitHub (vd Kuroko2301)">
-        <input id="repo" type="text" placeholder="Tên kho (studio-edit-video)">
-      </div>
-    </div>
   </section>
 
   <section class="card">
@@ -146,65 +176,114 @@
   </section>
 
   <p class="foot" id="foot">Máy edit miễn phí của GitHub: video được giữ 3 ngày, nhớ tải về nha.</p>
-  <p class="foot"><button class="restore" id="settings">⚙ Đổi mã kết nối</button></p>
+
+  <section class="card" id="adminbox" hidden>
+    <div class="ttl"><div class="num">👑</div><h2>Quản lý người dùng</h2></div>
+    <div class="addrow">
+      <input id="newemail" type="text" inputmode="email" placeholder="Gmail người mới">
+      <select id="newrole"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
+    </div>
+    <button class="btn s full" id="adduser">+ Thêm người dùng</button>
+    <div class="err" id="adminerr"></div>
+    <ul class="users" id="users" style="margin-top:14px"></ul>
+    <details id="ghbox" style="margin-top:16px">
+      <summary>⚙ Mã kết nối GitHub (máy edit) · <span id="ghstate">…</span></summary>
+      <input id="ghtoken" type="password" autocomplete="off" placeholder="Dán mã github_pat_..." style="margin-top:10px">
+      <button class="btn s full" id="savegh">Lưu mã</button>
+      <p class="hint">Mã được cất trên máy chủ, người dùng thường không thấy được. Chỉ cần dán lại khi đổi mã.</p>
+    </details>
+  </section>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const $ = s => document.querySelector(s);
 const LS = {
   get:(k,d)=>{try{const v=localStorage.getItem('hv_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
   set:(k,v)=>localStorage.setItem('hv_'+k,JSON.stringify(v))
 };
+const SB_URL = 'https://owhpvbgxuprmgazqsrmt.supabase.co';
+const SB_KEY = 'sb_publishable_4tZBjOq0QhccsEXURRSRhA_d21P04BC';
+const sb = supabase.createClient(SB_URL, SB_KEY);
 const BUILTIN = [{id:'sang-trong',name:'Skill mẫu – Sang trọng'},{id:'eva-review-nha',name:'EVA – Review nhà'}];
-const WORKFLOW = 'edit-video.yml';
 const KEEP_DAYS = 3;
 let skills = [];
 let selected = new Set(LS.get('selected', null) || []);
 let pollTimer = null;
+let me = null, githubReady = false;
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),3000)}
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
-// ---------- kết nối GitHub ----------
-function repoInfo(){
-  let owner = LS.get('owner',''), repo = LS.get('repo','');
-  if(location.hostname.endsWith('.github.io')){
-    owner = owner || location.hostname.split('.')[0];
-    repo = repo || (location.pathname.split('/').filter(Boolean)[0] || location.hostname);
+// ---------- gọi máy chủ ----------
+async function api(action, payload={}){
+  const { data:{ session } } = await sb.auth.getSession();
+  if(!session){ showLogin(); throw new Error('Bạn cần đăng nhập lại.'); }
+  const r = await fetch(SB_URL + '/functions/v1/studio', {method:'POST',
+    headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+session.access_token},
+    body: JSON.stringify({action, ...payload})});
+  const j = await r.json().catch(()=>({error:'Máy chủ không phản hồi ('+r.status+')'}));
+  if(r.status===401 || r.status===403 && /khoá|cấp quyền/.test(j.error||'')){ await sb.auth.signOut(); showLogin(j.error); throw new Error(j.error); }
+  if(!r.ok) throw new Error(j.error || ('Lỗi '+r.status));
+  return j;
+}
+
+// ---------- đăng nhập OTP ----------
+function showLogin(msg){
+  stopPoll(); me = null;
+  $('#app').hidden = true; $('#login').hidden = false;
+  $('#step-email').hidden = false; $('#step-code').hidden = true;
+  $('#email').value = LS.get('email','');
+  $('#loginerr').textContent = msg || '';
+}
+$('#sendcode').onclick = async ()=>{
+  const email = $('#email').value.trim().toLowerCase();
+  $('#loginerr').textContent = '';
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ $('#loginerr').textContent='Gmail chưa đúng nha.'; return; }
+  $('#sendcode').disabled = true; $('#sendcode').textContent = 'Đang gửi mã...';
+  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser:false } });
+  $('#sendcode').disabled = false; $('#sendcode').textContent = 'Gửi mã đăng nhập';
+  if(error){
+    const m = error.message||'';
+    $('#loginerr').textContent = /signup|not allowed|not found/i.test(m) ? 'Gmail này chưa được Admin cấp quyền.'
+      : /rate|seconds|security purposes/i.test(m) ? 'Gửi mã hơi nhanh, chờ khoảng 1 phút rồi thử lại nha.' : 'Không gửi được mã: '+m;
+    return;
   }
-  return {owner, repo, token: LS.get('token','')};
-}
-async function gh(path, opt={}){
-  const {owner, repo, token} = repoInfo();
-  const url = path.startsWith('http') ? path : `https://api.github.com/repos/${owner}/${repo}${path}`;
-  const r = await fetch(url, {...opt, headers:{'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
-    ...(token?{'Authorization':'Bearer '+token}:{}), ...(opt.headers||{})}});
-  if(r.status===401) throw new Error('Mã kết nối sai hoặc đã hết hạn. Bấm “Đổi mã kết nối” để dán mã mới.');
-  if(r.status===403 || r.status===429){ const j=await r.json().catch(()=>({})); throw new Error('GitHub từ chối: '+(j.message||r.status)); }
-  return r;
-}
-function showConn(){
-  const {owner, repo, token} = repoInfo();
-  $('#pwbox').hidden = !!token && !!owner && !!repo;
-  $('#repobox').hidden = location.hostname.endsWith('.github.io');
-  $('#owner').value = owner; $('#repo').value = repo;
-}
-$('#pw').addEventListener('change', async ()=>{
-  const t = $('#pw').value.trim(); if(!t) return;
-  LS.set('token', t);
+  LS.set('email', email);
+  $('#sentto').textContent = email;
+  $('#step-email').hidden = true; $('#step-code').hidden = false; $('#code').value=''; $('#code').focus();
+};
+$('#email').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#sendcode').click(); });
+$('#back').onclick = ()=>{ $('#step-email').hidden=false; $('#step-code').hidden=true; $('#loginerr').textContent=''; };
+$('#verify').onclick = async ()=>{
+  const token = $('#code').value.replace(/\D/g,'');
+  if(token.length<6){ $('#loginerr').textContent='Mã chưa đủ số nha.'; return; }
+  $('#verify').disabled = true; $('#verify').textContent = 'Đang kiểm tra...';
+  const { error } = await sb.auth.verifyOtp({ email: LS.get('email',''), token, type:'email' });
+  $('#verify').disabled = false; $('#verify').textContent = 'Đăng nhập';
+  if(error){ $('#loginerr').textContent = /expired|invalid/i.test(error.message) ? 'Mã sai hoặc đã hết hạn. Gửi lại mã mới nha.' : error.message; return; }
+  await enterApp();
+};
+$('#code').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#verify').click(); });
+$('#logout').onclick = async ()=>{ await sb.auth.signOut(); LS.set('job',null); LS.set('job_status',''); showLogin(); };
+
+async function enterApp(){
   try{
-    const r = await gh('');
-    if(!r.ok) throw new Error('Không tìm thấy kho code '+repoInfo().owner+'/'+repoInfo().repo);
-    const j = await r.json();
-    if(j.permissions && !j.permissions.push) throw new Error('Mã này chưa có quyền ghi vào kho');
-    toast('Kết nối GitHub thành công 💕'); showConn();
-  }catch(e){ toast(e.message); }
-  validate();
-});
-$('#owner').addEventListener('input', ()=>LS.set('owner',$('#owner').value.trim()));
-$('#repo').addEventListener('input', ()=>LS.set('repo',$('#repo').value.trim()));
-$('#settings').onclick = ()=>{ $('#pwbox').hidden = false; $('#pw').value=''; $('#pw').focus(); window.scrollTo({top:0,behavior:'smooth'}); };
+    const r = await api('me');
+    me = r.profile; githubReady = r.github_ready;
+  }catch(e){ showLogin(e.message); return; }
+  $('#login').hidden = true; $('#app').hidden = false;
+  $('#myname').textContent = me.display_name || me.email;
+  $('#myrole').textContent = me.role==='admin' ? 'Admin' : 'Người dùng';
+  $('#adminbox').hidden = me.role!=='admin';
+  if(me.role==='admin') loadUsers();
+  validate(); renderHist(null);
+  const job = LS.get('job', null);
+  if(job && job.owner===me.id){ if(LS.get('job_status','')==='done') poll(); else startPoll(); }
+  else if(job){ LS.set('job',null); LS.set('job_status',''); }
+}
 
 // ---------- IndexedDB lưu skill ZIP trên máy ----------
 function db(){return new Promise((res,rej)=>{const r=indexedDB.open('hv-studio',1);
@@ -268,27 +347,15 @@ $('#restore').onclick = ()=>{ LS.set('hidden',[]); loadSkills(); };
 const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/(drive\/(u\/\d+\/)?folders\/|file\/d\/|open\?id=|drive\/.*folders\/)[\w-]+/;
 function validate(){
   const ok = DRIVE.test($('#link').value.trim());
-  const conn = !!repoInfo().token;
   const busy = LS.get('job_status','') === 'running';
-  $('#go').disabled = !ok || !conn || selected.size===0 || busy;
-  $('#gohint').textContent = !conn ? 'Cần dán mã kết nối GitHub ở ô số 1' : !ok ? 'Cần dán link Drive hợp lệ' :
-    selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :
+  $('#go').disabled = !ok || !githubReady || selected.size===0 || busy;
+  $('#gohint').textContent = !githubReady ? (me&&me.role==='admin' ? 'Cần dán mã kết nối GitHub ở mục Quản lý bên dưới' : 'Máy edit chưa sẵn sàng, báo Admin nha')
+    : !ok ? 'Cần dán link Drive hợp lệ' : selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :
     busy ? 'Đang edit video trước, chờ xíu nha' : `Sẵn sàng edit với ${selected.size} skill ✨`;
 }
 $('#link').addEventListener('input', ()=>{ LS.set('link',$('#link').value.trim()); validate(); });
 
 function b64(buf){ let s=''; const a=new Uint8Array(buf); for(let i=0;i<a.length;i+=0x8000) s+=String.fromCharCode.apply(null,a.subarray(i,i+0x8000)); return btoa(s); }
-async function uploadSkill(s){
-  const buf = await s.blob.arrayBuffer();
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16);
-  const path = `skills/${hash}.zip`;
-  const r = await gh(`/contents/${path}`);
-  if(r.status===404){
-    const put = await gh(`/contents/${path}`, {method:'PUT', body: JSON.stringify({message:`Thêm skill ${s.name}`, content: b64(buf)})});
-    if(!put.ok){ const j=await put.json().catch(()=>({})); throw new Error('Không tải được skill “'+s.name+'”: '+(j.message||put.status)); }
-  }
-  return {path, name: s.name};
-}
 
 $('#go').onclick = async ()=>{
   const chosen = skills.filter(s=>selected.has(s.id));
@@ -296,23 +363,16 @@ $('#go').onclick = async ()=>{
   chosen.sort((a,b)=>(a.id===def?-1:0)-(b.id===def?-1:0));
   $('#go').disabled = true;
   try{
-    $('#gohint').textContent = 'Đang gửi skill lên GitHub...';
+    $('#gohint').textContent = 'Đang gửi skill và gọi máy edit...';
     const zs = [];
-    for(const s of chosen.filter(s=>!s.builtin)) zs.push(await uploadSkill(s));
-    $('#gohint').textContent = 'Đang gọi máy edit...';
-    const job = 'edit-' + new Date().toISOString().replace(/[-:T]/g,'').slice(0,12) + '-' + Math.random().toString(36).slice(2,7);
-    const inputs = {job_id: job, drive_url: $('#link').value.trim(),
-      builtin: JSON.stringify(chosen.filter(s=>s.builtin).map(s=>s.id.slice(2))), skills: JSON.stringify(zs)};
-    const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, {method:'POST',
-      body: JSON.stringify({ref:'main', inputs, return_run_details:true})});
-    if(!r.ok && r.status!==204){ const j=await r.json().catch(()=>({})); throw new Error('Không gọi được máy edit: '+(j.message||r.status)); }
-    let runId = null;
-    if(r.status===200){ const j = await r.json().catch(()=>({})); runId = j.workflow_run_id || j.id || null; }
-    LS.set('job', {id: job, run: runId, skills: chosen.map(s=>s.name), t: Date.now()});
+    for(const s of chosen.filter(s=>!s.builtin)) zs.push({name:s.name, b64: b64(await s.blob.arrayBuffer())});
+    const r = await api('dispatch', {drive_url: $('#link').value.trim(),
+      builtin: chosen.filter(s=>s.builtin).map(s=>s.id.slice(2)), skills: zs});
+    LS.set('job', {id: r.job_id, owner: me.id, skills: chosen.map(s=>s.name), t: Date.now()});
     LS.set('job_status','running');
     $('#link').value = ''; LS.set('link', ''); // gửi xong thì xoá link cho lần sau
     validate();
-    $('#status').innerHTML = '<p class="empty">⏳ Đã gửi! Đang chờ máy GitHub nhận việc...</p>';
+    $('#status').innerHTML = '<p class="empty">⏳ Đã gửi! Đang chờ máy edit nhận việc...</p>';
     startPoll();
     $('#status').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(err){ toast(err.message); $('#gohint').textContent = err.message; $('#go').disabled=false; }
@@ -320,95 +380,105 @@ $('#go').onclick = async ()=>{
 
 // ---------- trạng thái ----------
 function fmtTime(s){ s=Math.max(0,Math.round(s)); return (s>=60?Math.floor(s/60)+' phút ':'')+(s%60)+' giây'; }
-async function findRun(job){
-  if(job.run) return job.run;
-  const r = await gh(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=20`);
-  const j = await r.json();
-  const run = (j.workflow_runs||[]).find(x=>x.display_title===job.id || x.name===job.id);
-  if(run){ job.run = run.id; LS.set('job', job); }
-  return job.run;
-}
-function mapSteps(steps){
-  const prep = steps.filter(s=>/^(Chuẩn bị|Set up job|Run actions|Post )/.test(s.name));
-  const main = steps.filter(s=>/^\d\./.test(s.name));
-  const st = s => s.status!=='completed' ? (s.status==='in_progress'?'run':'wait') : (s.conclusion==='success'?'done':s.conclusion==='skipped'?'wait':'error');
-  let prepState = 'wait';
-  if(prep.length){ const ss = prep.filter(s=>!/^Post /.test(s.name)).map(st);
-    prepState = ss.includes('error')?'error': ss.every(x=>x==='done')?'done': ss.some(x=>x!=='wait')?'run':'wait'; }
-  return [{name:'Chuẩn bị máy edit', state: prepState}, ...main.map(s=>({name:s.name.replace(/^\d\.\s*/,''), state: st(s)}))];
-}
 function drawStatus(job, run, steps, errMsg){
   const n = Math.max(steps.length,1);
   const done = steps.filter(s=>s.state==='done').length;
   const running = steps.some(s=>s.state==='run');
   let pct = (done + (running?0.5:0))/n*100;
   if(run && run.conclusion==='success') pct = 100;
-  const started = run && run.run_started_at ? Date.parse(run.run_started_at) : job.t;
-  const ended = run && run.status==='completed' ? Date.parse(run.updated_at) : Date.now();
+  const started = run && run.started ? Date.parse(run.started) : job.t;
+  const ended = run && run.status==='completed' ? Date.parse(run.updated) : Date.now();
   const queued = !run || run.status==='queued' || run.status==='waiting' || run.status==='pending';
-  $('#status').innerHTML = (queued?'<p class="empty">⏳ Đang chờ máy GitHub nhận việc (thường dưới 1 phút)...</p>':'') +
+  $('#status').innerHTML = (queued?'<p class="empty">⏳ Đang chờ máy edit nhận việc (thường dưới 1 phút)...</p>':'') +
     `<ul class="steps">${steps.map(s=>`<li class="${s.state}"><span class="ic">${s.state==='done'?'✓':s.state==='error'?'!':''}</span>${esc(s.name)}</li>`).join('')}</ul>
     <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
     <div class="meta"><span>${run&&run.conclusion==='success'?'Hoàn tất 🎉':run&&run.status==='completed'?'Bị lỗi':Math.round(pct)+'%'}</span><span>Đã chạy ${fmtTime((ended-started)/1000)}</span></div>
     <div class="meta" style="margin-top:6px"><span>Skill: ${(job.skills||[]).map(esc).join(' + ')}</span></div>
     ${errMsg?`<div class="err">😥 ${esc(errMsg)}</div>`:''}
-    ${run?`<details><summary>Xem chi tiết trên GitHub</summary><p class="hint"><a style="color:var(--pink)" href="${run.html_url}" target="_blank" rel="noopener">Mở nhật ký đầy đủ</a></p></details>`:''}`;
+    ${run&&run.html_url?`<details><summary>Xem chi tiết (Admin)</summary><p class="hint"><a style="color:var(--pink)" href="${run.html_url}" target="_blank" rel="noopener">Mở nhật ký đầy đủ trên GitHub</a></p></details>`:''}`;
 }
 async function poll(){
   const job = LS.get('job', null); if(!job) return stopPoll();
   try{
-    const runId = await findRun(job);
-    if(!runId){ drawStatus(job, null, [], ''); return; }
-    const run = await (await gh(`/actions/runs/${runId}`)).json();
-    const jobs = await (await gh(`/actions/runs/${runId}/jobs`)).json();
-    const steps = mapSteps((jobs.jobs&&jobs.jobs[0]&&jobs.jobs[0].steps)||[]);
-    let err = '';
-    if(run.status==='completed' && run.conclusion!=='success'){
-      err = run.conclusion==='cancelled' ? 'Đã huỷ.' : 'Edit bị lỗi.';
-      try{
-        const cr = jobs.jobs[0].check_run_url;
-        const an = await (await gh(cr + '/annotations')).json();
-        const m = (an||[]).filter(a=>a.annotation_level==='failure' && !/Process completed with exit code/.test(a.message)).map(a=>a.message);
-        if(m.length) err = m.join('\n');
-      }catch(e){}
-    }
-    drawStatus(job, run, steps.length?steps:[], err);
-    if(run.status==='completed'){
+    const r = await api('status', {job_id: job.id});
+    drawStatus(job, r.run, r.steps||[], r.error||'');
+    if(r.run && r.run.status==='completed'){
       stopPoll();
-      LS.set('job_status', run.conclusion==='success'?'done':'error'); validate();
-      if(run.conclusion==='success'){ await showResult(job); notify('Video đã edit xong 🎉'); }
-      else notify('Edit video bị lỗi 😥');
+      const ok = r.run.conclusion==='success';
+      const was = LS.get('job_status','');
+      LS.set('job_status', ok?'done':'error'); validate();
+      if(ok){ showResult(job, r.job.video_url); if(was==='running') notify('Video đã edit xong 🎉'); }
+      else if(was==='running') notify('Edit video bị lỗi 😥');
     }
-  }catch(e){ toast(e.message); }
+  }catch(e){ toast(e.message); if(/Không tìm thấy/.test(e.message)){ stopPoll(); LS.set('job',null); LS.set('job_status',''); validate(); } }
 }
 function startPoll(){ stopPoll(); poll(); pollTimer = setInterval(poll, 5000); }
 function stopPoll(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; }
 
-async function videoUrl(jobId){
-  const r = await gh('/releases/tags/videos');
-  if(!r.ok) return null;
-  const rel = await r.json();
-  const a = (rel.assets||[]).find(x=>x.name===jobId+'.mp4');
-  return a ? a.browser_download_url : null;
-}
-async function showResult(job){
-  const url = await videoUrl(job.id);
+function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
-  $('#result').innerHTML = `<video src="${url}#t=0.1" controls playsinline preload="metadata"></video>
-    <div class="row"><a class="btn p" href="${url}" download>⬇ Tải video</a>
+  $('#result').innerHTML = `<video src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>
+    <div class="row"><a class="btn p" href="${esc(url)}" download>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>
     <p class="hint">Điện thoại: bấm Tải video, video sẽ nằm trong mục Tải xuống / app Tệp.</p>`;
   $('#again').onclick = ()=>{ LS.set('job',null); LS.set('job_status',''); $('#link').value=''; LS.set('link',''); validate();
     $('#status').innerHTML='<p class="empty">Chưa có video nào. Dán link Drive, chọn skill rồi bấm <b>Edit Video Tự Động</b>.</p>';
     $('#result').innerHTML='<p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p>'; renderHist(); window.scrollTo({top:0,behavior:'smooth'}); };
-  const h = LS.get('history', []);
-  if(!h.find(x=>x.id===job.id)){ h.unshift({id:job.id, t:Date.now(), url}); LS.set('history', h.slice(0,10)); }
   renderHist(job.id);
 }
-function renderHist(cur){
-  const h = LS.get('history', []).filter(x=>x.id!==cur && Date.now()-x.t < KEEP_DAYS*86400e3);
-  $('#hist').innerHTML = h.length ? 'Video gần đây: ' + h.map(x=>`<a href="${x.url}">${new Date(x.t).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
+async function renderHist(cur){
+  try{
+    const r = await api('my_jobs');
+    const h = (r.jobs||[]).filter(x=>x.id!==cur && x.status==='done' && x.video_url && Date.now()-Date.parse(x.created_at) < KEEP_DAYS*86400e3);
+    $('#hist').innerHTML = h.length ? 'Video gần đây của bạn: ' + h.map(x=>`<a href="${esc(x.video_url)}">${new Date(x.created_at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
+  }catch(e){}
 }
+
+// ---------- quản lý người dùng (Admin) ----------
+async function loadUsers(){
+  try{
+    const [u, g] = await Promise.all([api('admin_users'), api('admin_settings')]);
+    githubReady = g.github_ready; validate();
+    $('#ghstate').textContent = g.github_ready ? 'đã kết nối ✓' : 'chưa có mã ⚠';
+    if(!g.github_ready) $('#ghbox').open = true;
+    const box = $('#users'); box.innerHTML = '';
+    for(const x of u.users){
+      const self = x.id===me.id;
+      const li = document.createElement('li');
+      if(!x.active) li.className='off';
+      li.innerHTML = `<div><div class="em"></div><div class="sub">${x.role==='admin'?'Admin':'Người dùng'} · ${x.jobs} video${x.active?'':' · đã khoá'}${self?' · (bạn)':''}</div></div>`+
+        (self?'':`<div class="acts"><select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
+          <button class="lock">${x.active?'🔒 Khoá':'🔓 Mở khoá'}</button><button class="del">🗑 Xoá</button></div>`);
+      li.querySelector('.em').textContent = x.email;
+      if(!self){
+        const sel = li.querySelector('.role'); sel.value = x.role;
+        sel.onchange = ()=>act('admin_update',{id:x.id, role:sel.value}, 'Đã đổi vai trò');
+        li.querySelector('.lock').onclick = ()=>act('admin_update',{id:x.id, active:!x.active}, x.active?'Đã khoá':'Đã mở khoá');
+        li.querySelector('.del').onclick = ()=>{ if(confirm('Xoá hẳn tài khoản '+x.email+'?')) act('admin_delete',{id:x.id},'Đã xoá'); };
+      }
+      box.appendChild(li);
+    }
+  }catch(e){ $('#adminerr').textContent = e.message; }
+}
+async function act(action, payload, msg){
+  $('#adminerr').textContent='';
+  try{ await api(action, payload); toast(msg); }catch(e){ $('#adminerr').textContent = e.message; }
+  loadUsers();
+}
+$('#adduser').onclick = async ()=>{
+  const email = $('#newemail').value.trim();
+  if(!email) return;
+  $('#adduser').disabled = true;
+  await act('admin_add', {email, role: $('#newrole').value}, 'Đã thêm '+email+' 💕');
+  $('#adduser').disabled = false; $('#newemail').value='';
+};
+$('#savegh').onclick = async ()=>{
+  const t = $('#ghtoken').value.trim(); if(!t) return;
+  $('#savegh').disabled = true;
+  try{ await api('admin_settings', {github_token:t}); toast('Đã lưu mã GitHub ✓'); $('#ghtoken').value=''; $('#ghbox').open=false; }
+  catch(e){ $('#adminerr').textContent = e.message; }
+  $('#savegh').disabled = false; loadUsers();
+};
 
 // ---------- chuông báo ----------
 function bellState(){ $('#bell').classList.toggle('on', LS.get('notify',false) && 'Notification' in window && Notification.permission==='granted'); }
@@ -428,11 +498,12 @@ function notify(msg){
 // ---------- khởi động ----------
 (async ()=>{
   $('#link').value = LS.get('link','');
-  showConn();
+  localStorage.removeItem('hv_token'); // bỏ mã GitHub cũ lưu trên máy (giờ cất trên máy chủ)
   await loadSkills();
-  bellState(); renderHist(null);
-  const job = LS.get('job', null);
-  if(job){ if(LS.get('job_status','')==='done'){ poll(); } else startPoll(); }
+  bellState();
+  const { data:{ session } } = await sb.auth.getSession();
+  if(session) await enterApp(); else showLogin();
+  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT') showLogin(); });
 })();
 </script>
 </body>
