@@ -149,8 +149,15 @@ Deno.serve(async (req) => {
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
         const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
-        const zips: { path?: string; url?: string; hash?: string; name: string }[] = [];
+        const zips: { path?: string; url?: string; hash?: string; drive?: string; name: string }[] = [];
         for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
+          if (s.drive) {
+            // Skill lấy từ link Google Drive: máy edit tự tải bản mới nhất.
+            const d = String(s.drive).trim();
+            if (!DRIVE.test(d) || /\/folders\//.test(d)) throw new HttpError(400, `Link Drive của skill "${s.name}" chưa đúng.`);
+            zips.push({ drive: d, name: String(s.name || "Skill").slice(0, 80) });
+            continue;
+          }
           if (s.hash) {
             // Skill lớn: đã tải thẳng lên kho Supabase, đưa máy edit link tải tạm (2 giờ).
             const hash = String(s.hash);

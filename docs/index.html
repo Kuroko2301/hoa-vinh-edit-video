@@ -62,6 +62,8 @@
   .star,.x{background:none;border:0;padding:4px;cursor:pointer;font-size:20px;line-height:1;color:#6c5a5c}
   .star.on{color:var(--gold)}
   .x{font-size:16px;color:#9d8f8c}
+  .addrow2{display:flex;gap:10px;flex-wrap:wrap}
+  .drivebox{margin-top:12px;background:#171113;border:1px solid var(--line);border-radius:16px;padding:14px}
   .add{margin-top:12px;background:#2a1f1c;border:1.5px solid var(--line);color:var(--pink);font-weight:700;font-size:17px;
     border-radius:16px;padding:14px 18px;cursor:pointer}
   .go{width:100%;border:0;border-radius:22px;padding:22px;font-size:21px;font-weight:800;cursor:pointer;
@@ -176,9 +178,15 @@
     <div class="ttl"><div class="num">2</div><h2>Skill phong cách</h2></div>
     <p class="def">Mặc định: <b id="defname">—</b></p>
     <div class="chips" id="chips"></div>
-    <button class="add" id="addbtn">+ Thêm skill khác</button>
+    <div class="addrow2"><button class="add" id="addbtn">+ Thêm skill ZIP</button><button class="add" id="adddrive">🔗 Thêm bằng link Drive</button></div>
+    <div class="drivebox" id="drivebox" hidden>
+      <input id="dskname" type="text" placeholder="Tên skill (vd: Video siêu ngắn)">
+      <input id="dsklink" type="url" inputmode="url" placeholder="Dán link tệp skill ZIP trên Google Drive" style="margin-top:10px">
+      <div class="row"><button class="btn p" id="dsksave">Lưu skill</button><button class="btn s" id="dskcancel">Huỷ</button></div>
+      <p class="hint">Mở quyền tệp <b>“Bất kỳ ai có đường liên kết”</b>. Muốn cập nhật skill thì trên Drive chọn <b>Quản lý phiên bản → Tải lên phiên bản mới</b>, link giữ nguyên và máy edit luôn lấy bản mới nhất.</p>
+    </div>
     <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden>
-    <p class="hint">Thêm skill bằng <b>tệp ZIP</b> (tối đa 50MB) từ điện thoại, tên skill lấy theo tên tệp. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
+    <p class="hint">Thêm skill bằng <b>tệp ZIP</b> (tối đa 50MB) hoặc <b>link Drive</b> (không giới hạn dung lượng). Skill đã thêm được lưu lại cho lần sau. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
   </section>
 
   <button class="go" id="go" disabled>
@@ -354,7 +362,7 @@ async function dbDel(id){const d=await db();return new Promise(res=>{const t=d.t
 async function loadSkills(){
   const hidden = LS.get('hidden', []);
   const b = BUILTIN.filter(s=>!hidden.includes(s.id)).map(s=>({id:'b:'+s.id,name:s.name,builtin:true}));
-  const z = (await dbAll()).map(s=>({id:s.id,name:s.name,builtin:false,blob:s.blob}));
+  const z = (await dbAll()).map(s=>({id:s.id,name:s.name,builtin:false,blob:s.blob,drive:s.drive}));
   skills = [...b, ...z];
   let def = LS.get('default', null);
   if(!def || !skills.find(s=>s.id===def)){ def = skills[0]?.id || null; LS.set('default', def); }
@@ -374,7 +382,7 @@ function render(){
       <span class="cname"></span>
       <button class="star ${s.id===def?'on':''}" title="Đặt làm mặc định">★</button>
       <button class="x" title="Xoá skill">✕</button>`;
-    el.querySelector('.cname').textContent = s.name;
+    el.querySelector('.cname').textContent = (s.drive?'🔗 ':'')+s.name;
     el.onclick = ()=>{ selected.has(s.id)?selected.delete(s.id):selected.add(s.id); LS.set('selected',[...selected]); render(); };
     el.querySelector('.star').onclick = e=>{ e.stopPropagation(); LS.set('default', s.id); selected.add(s.id); LS.set('selected',[...selected]); render(); toast('Đã đặt “'+s.name+'” làm mặc định ⭐'); };
     el.querySelector('.x').onclick = async e=>{ e.stopPropagation();
@@ -387,6 +395,26 @@ function render(){
   validate();
 }
 $('#addbtn').onclick = ()=>$('#zip').click();
+const DRIVE_FILE = /^https:\/\/(drive|docs)\.google\.com\/(file\/d\/[\w-]{10,}|open\?id=[\w-]{10,}|uc\?(export=download&)?id=[\w-]{10,})/;
+$('#adddrive').onclick = ()=>{ $('#drivebox').hidden = false; $('#dskname').focus(); };
+$('#dskcancel').onclick = ()=>{ $('#drivebox').hidden = true; $('#dskname').value=''; $('#dsklink').value=''; };
+$('#dsksave').onclick = async ()=>{
+  const name = $('#dskname').value.trim(), link = $('#dsklink').value.trim();
+  if(!name){ toast('Đặt tên cho skill nha'); return; }
+  if(/\/folders\//.test(link)){ toast('Cần link TỆP skill ZIP, không phải link thư mục nha'); return; }
+  if(!DRIVE_FILE.test(link)){ toast('Link Drive chưa đúng (dạng drive.google.com/file/d/...)'); return; }
+  const id = 'd:'+Date.now()+Math.random().toString(36).slice(2,6);
+  let replaced = 0;
+  for(const old of (await dbAll()).filter(x=>x.name.trim().toLowerCase()===name.toLowerCase())){
+    await dbDel(old.id); selected.delete(old.id);
+    if(LS.get('default',null)===old.id) LS.set('default', id);
+    replaced++;
+  }
+  await dbPut({id, name, drive: link});
+  selected.add(id); LS.set('selected',[...selected]);
+  $('#dskcancel').click(); await loadSkills();
+  toast(replaced ? 'Đã cập nhật link skill “'+name+'” ✨' : 'Đã lưu skill “'+name+'” 🔗');
+};
 $('#zip').onchange = async e=>{
   const files = [...e.target.files]; e.target.value='';
   let added = 0, replaced = 0, bad = [];
@@ -449,7 +477,7 @@ $('#go').onclick = async ()=>{
   try{
     $('#gohint').textContent = 'Đang gửi skill và gọi máy edit...';
     const zs = [];
-    for(const s of chosen.filter(s=>!s.builtin)) zs.push({name:s.name, hash: await uploadSkill(s)});
+    for(const s of chosen.filter(s=>!s.builtin)) zs.push(s.drive ? {name:s.name, drive:s.drive} : {name:s.name, hash: await uploadSkill(s)});
     const r = await api('dispatch', {drive_url: $('#link').value.trim(),
       builtin: chosen.filter(s=>s.builtin).map(s=>s.id.slice(2)), skills: zs});
     LS.set('job', {id: r.job_id, owner: me.id, skills: chosen.map(s=>s.name), t: Date.now()});

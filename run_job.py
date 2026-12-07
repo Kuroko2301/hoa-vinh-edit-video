@@ -59,14 +59,37 @@ def download_skill(url, i, name, hash_=None):
     return dest
 
 
+def download_skill_drive(url, i, name):
+    """Tải skill ZIP từ link Google Drive (luôn lấy bản mới nhất trên Drive)."""
+    import gdown
+    dest = os.path.join(WORK, "skills_dl", f"d{i}.zip")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    try:
+        out = gdown.download(url=url, output=dest, quiet=True, fuzzy=True, use_cookies=False)
+    except Exception as e:  # noqa: BLE001
+        out = None
+        log(f"Lỗi tải skill {name} từ Drive: {e}")
+    if not out or not os.path.exists(dest):
+        gh_error(f"Không tải được skill “{name}” từ Google Drive. Kiểm tra link và mở quyền "
+                 "“Bất kỳ ai có đường liên kết” nha.")
+        return None
+    with open(dest, "rb") as f:
+        if f.read(2) != b"PK":
+            gh_error(f"Tệp skill “{name}” trên Drive không phải tệp ZIP.")
+            return None
+    log(f"Đã tải skill {name} từ Drive ({os.path.getsize(dest) / 1e6:.1f} MB)")
+    return dest
+
+
 def skill_cfgs():
     cfgs = []
     for bid in json.loads(os.environ.get("BUILTIN") or "[]"):
         if bid in pipeline.BUILTIN_SKILLS:
             cfgs.append(dict(pipeline.BUILTIN_SKILLS[bid]))
     for i, s in enumerate(json.loads(os.environ.get("SKILLS") or "[]")):
-        if s.get("url"):
-            path = download_skill(s["url"], i, s.get("name"), s.get("hash"))
+        if s.get("url") or s.get("drive"):
+            path = (download_skill_drive(s["drive"], i, s.get("name")) if s.get("drive")
+                    else download_skill(s["url"], i, s.get("name"), s.get("hash")))
             if not path:
                 continue
             cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")

@@ -37,7 +37,7 @@ jobs:
       - name: "Chuẩn bị: ẩn link Drive khỏi nhật ký"
         run: |
           echo "::add-mask::$DRIVE_URL"
-          python3 -c 'import json,os; [print("::add-mask::"+x["url"]) for x in json.loads(os.environ.get("SKILLS") or "[]") if x.get("url")]' || true
+          python3 -c 'import json,os; [print("::add-mask::"+(x.get("url") or x.get("drive"))) for x in json.loads(os.environ.get("SKILLS") or "[]") if x.get("url") or x.get("drive")]' || true
 
       - name: "Chuẩn bị: tải code"
         uses: actions/checkout@v4
