@@ -89,6 +89,9 @@ Deno.serve(async (req) => {
     const action = body.action as string;
     const sid = sessionId(jwt);
     const otherDevice = !!me.session_id && me.session_id !== sid;
+    // Cùng trình duyệt (mã máy lưu sẵn trên trình duyệt) thì không tính là thiết bị khác.
+    const dkey = String(body.device_key || "").slice(0, 64);
+    const sameBrowser = otherDevice && !!dkey && me.device_key === dkey;
     // Mỗi Gmail chỉ 1 thiết bị: chỉ máy đã "nhận" phiên mới được dùng web.
     if (!["me", "claim", "logout"].includes(action) && (!sid || me.session_id !== sid)) {
       throw new HttpError(409, "Phiên đăng nhập trên máy này không còn hiệu lực (Admin đã reset hoặc tài khoản đang dùng ở thiết bị khác).");
@@ -97,15 +100,15 @@ Deno.serve(async (req) => {
 
     switch (action) {
       case "me": {
-        const { session_id: _s, ...pub } = me;
+        const { session_id: _s, device_key: _k, ...pub } = me;
         return json({ profile: pub, github_ready: !!(await setting("github_token")),
-          session_claimed: !!me.session_id, other_device: otherDevice });
+          session_claimed: !!me.session_id, other_device: otherDevice && !sameBrowser, same_browser: sameBrowser });
       }
 
       case "claim": {
         if (!sid) throw new HttpError(400, "Phiên đăng nhập không hợp lệ.");
-        if (otherDevice && !isAdmin) throw new HttpError(423, `Gmail này đang đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}). Đăng xuất ở máy đó, hoặc nhờ Admin bấm "Reset đăng nhập".`);
-        await admin.from("profiles").update({ session_id: sid,
+        if (otherDevice && !sameBrowser && !isAdmin) throw new HttpError(423, `Gmail này đang đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}). Đăng xuất ở máy đó, hoặc nhờ Admin bấm "Reset đăng nhập".`);
+        await admin.from("profiles").update({ session_id: sid, device_key: dkey || null,
           device_name: String(body.device || "").slice(0, 60) || null, last_login: new Date().toISOString() }).eq("id", me.id);
         await admin.auth.admin.signOut(jwt, "others").catch(() => {});
         return json({ ok: true });
@@ -269,7 +272,7 @@ Deno.serve(async (req) => {
       case "admin_reset": {
         needAdmin();
         const id = String(body.id);
-        const { error } = await admin.from("profiles").update({ session_id: null, device_name: null }).eq("id", id);
+        const { error } = await admin.from("profiles").update({ session_id: null, device_name: null, device_key: null }).eq("id", id);
         if (error) throw new HttpError(500, error.message);
         return json({ ok: true });
       }

@@ -49,3 +49,6 @@ create table public.skill_files (
 );
 create index skill_files_name on public.skill_files(lower(name));
 alter table public.skill_files enable row level security;
+
+-- Mã trình duyệt: đăng nhập lại trên cùng trình duyệt không bị coi là thiết bị khác.
+alter table public.profiles add column if not exists device_key text;

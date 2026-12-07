@@ -247,15 +247,22 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show'
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
 // ---------- gọi máy chủ ----------
+// Mã riêng của trình duyệt này: đăng nhập lại trên cùng Chrome/Safari không bị coi là máy khác.
+function deviceKey(){
+  let k = localStorage.getItem('hv_device');
+  if(!k){ k = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+Math.random().toString(36).slice(2)); localStorage.setItem('hv_device', k); }
+  return k;
+}
+class AuthErr extends Error {}
 async function api(action, payload={}){
   const { data:{ session } } = await sb.auth.getSession();
-  if(!session){ showLogin(); throw new Error('Bạn cần đăng nhập lại.'); }
+  if(!session){ showLogin(); throw new AuthErr('Bạn cần đăng nhập lại.'); }
   const r = await fetch(SB_URL + '/functions/v1/studio', {method:'POST',
     headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+session.access_token},
-    body: JSON.stringify({action, ...payload})});
+    body: JSON.stringify({action, device_key: deviceKey(), ...payload})});
   const j = await r.json().catch(()=>({error:'Máy chủ không phản hồi ('+r.status+')'}));
   if(r.status===401 || r.status===409 || r.status===403 && /khoá|cấp quyền|duyệt/.test(j.error||'')){
-    await sb.auth.signOut({scope:'local'}); showLogin(j.error); throw new Error(j.error); }
+    await sb.auth.signOut({scope:'local'}); showLogin(j.error); throw new AuthErr(j.error); }
   if(!r.ok) throw new Error(j.error || ('Lỗi '+r.status));
   return j;
 }
@@ -326,10 +333,11 @@ function deviceName(){
 function fmtWhen(t){ return t ? new Date(t).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}) : ''; }
 const KICKED = 'Phiên đăng nhập trên máy này không còn hiệu lực (Admin đã reset hoặc tài khoản đang dùng ở thiết bị khác). Đăng nhập lại bằng mã OTP nha.';
 async function kick(msg){ await sb.auth.signOut({scope:'local'}); showLogin(msg||KICKED); }
-async function enterApp(fresh){
+async function enterApp(fresh, tries=0){
   try{
     const r = await api('me');
-    if(!fresh && (r.other_device || !r.session_claimed)){ await kick(); return; }
+    if(!fresh && r.same_browser){ await api('claim', {device: deviceName()}); }
+    else if(!fresh && (r.other_device || !r.session_claimed)){ await kick(); return; }
     if(fresh){
       if(r.other_device){
         const where = (r.profile.device_name||'không rõ') + (r.profile.last_login?' (từ '+fmtWhen(r.profile.last_login)+')':'');
@@ -339,7 +347,12 @@ async function enterApp(fresh){
       await api('claim', {device: deviceName()});
     }
     me = r.profile; githubReady = r.github_ready;
-  }catch(e){ await kick(e.message); return; }
+  }catch(e){
+    if(e instanceof AuthErr) return;           // máy chủ đã báo hết phiên: đã hiện trang đăng nhập
+    // Mạng chập chờn / máy chủ đang khởi động: KHÔNG đăng xuất, thử lại sau ít giây.
+    if(tries < 5){ toast('Mạng chập chờn, đang kết nối lại...'); setTimeout(()=>enterApp(fresh, tries+1), 3000*(tries+1)); return; }
+    $('#loginerr').textContent = 'Chưa kết nối được máy chủ: '+e.message+'. Tải lại trang thử nha.'; return;
+  }
   $('#login').hidden = true; $('#app').hidden = false;
   $('#myname').textContent = me.display_name || me.email;
   $('#myrole').textContent = me.role==='admin' ? 'Admin' : 'Người dùng';
