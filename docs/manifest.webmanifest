@@ -1,0 +1,12 @@
+{
+  "name": "Hoa Vinh Edit Video",
+  "short_name": "HV Edit",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#141012",
+  "theme_color": "#6b2731",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "logo.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}
