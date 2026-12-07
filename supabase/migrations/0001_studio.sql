@@ -1,0 +1,34 @@
+-- Studio Edit Video: tài khoản, lượt edit, cài đặt kín (mã GitHub)
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text unique not null,
+  display_name text,
+  role text not null default 'user' check (role in ('admin','user')),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  session_id text,
+  device_name text,
+  last_login timestamptz
+);
+create table public.jobs (
+  id text primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  run_id bigint,
+  drive_url text,
+  skills text[],
+  status text not null default 'queued',
+  video_url text,
+  created_at timestamptz not null default now()
+);
+create index jobs_user_created on public.jobs(user_id, created_at desc);
+create table public.app_settings (
+  key text primary key,
+  value text,
+  updated_at timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+alter table public.jobs enable row level security;
+alter table public.app_settings enable row level security;
+create policy "own profile" on public.profiles for select to authenticated using (id = (select auth.uid()));
+create policy "own jobs" on public.jobs for select to authenticated using (user_id = (select auth.uid()));
+-- app_settings: không có policy, chỉ máy chủ (service role) đọc được.

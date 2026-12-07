@@ -216,8 +216,8 @@ const LS = {
   get:(k,d)=>{try{const v=localStorage.getItem('hv_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
   set:(k,v)=>localStorage.setItem('hv_'+k,JSON.stringify(v))
 };
-const SB_URL = 'https://owhpvbgxuprmgazqsrmt.supabase.co';
-const SB_KEY = 'sb_publishable_4tZBjOq0QhccsEXURRSRhA_d21P04BC';
+const SB_URL = 'https://misvwuuyanscdyqlisnv.supabase.co';
+const SB_KEY = 'sb_publishable_2MN6Sec7Dbyyo6L7RZGIGQ__VOahnLF';
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const BUILTIN = [{id:'sang-trong',name:'Skill mẫu – Sang trọng'},{id:'eva-review-nha',name:'EVA – Review nhà'}];
 const KEEP_DAYS = 3;
