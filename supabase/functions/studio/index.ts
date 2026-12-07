@@ -38,6 +38,13 @@ async function gh(path: string, init: RequestInit = {}) {
   });
 }
 
+function sessionId(jwt: string): string {
+  try {
+    const b = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(b + "===".slice((b.length + 3) % 4))).session_id || "";
+  } catch (_) { return ""; }
+}
+
 const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/[\w\-/?=&.%]+$/;
 
 async function videoUrl(jobId: string): Promise<string | null> {
@@ -70,11 +77,28 @@ Deno.serve(async (req) => {
     const isAdmin = me.role === "admin";
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
+    const sid = sessionId(jwt);
+    const otherDevice = !!me.session_id && me.session_id !== sid;
+    // Mỗi Gmail chỉ đăng nhập 1 thiết bị: phiên cũ bị chặn khi đã có thiết bị mới.
+    if (otherDevice && action !== "me" && action !== "claim") {
+      throw new HttpError(409, `Tài khoản vừa đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}), nên máy này đã bị đăng xuất.`);
+    }
     const needAdmin = () => { if (!isAdmin) throw new HttpError(403, "Chỉ Admin mới làm được việc này."); };
 
     switch (action) {
-      case "me":
-        return json({ profile: me, github_ready: !!(await setting("github_token")) });
+      case "me": {
+        const { session_id: _s, ...pub } = me;
+        return json({ profile: pub, github_ready: !!(await setting("github_token")),
+          session_claimed: !!me.session_id, other_device: otherDevice });
+      }
+
+      case "claim": {
+        if (!sid) throw new HttpError(400, "Phiên đăng nhập không hợp lệ.");
+        await admin.from("profiles").update({ session_id: sid,
+          device_name: String(body.device || "").slice(0, 60) || null, last_login: new Date().toISOString() }).eq("id", me.id);
+        await admin.auth.admin.signOut(jwt, "others").catch(() => {});
+        return json({ ok: true });
+      }
 
       case "dispatch": {
         const url = String(body.drive_url || "").trim();
@@ -158,7 +182,8 @@ Deno.serve(async (req) => {
       // ---------- Admin ----------
       case "admin_users": {
         needAdmin();
-        const { data: users } = await admin.from("profiles").select("*").order("created_at");
+        const { data: users } = await admin.from("profiles")
+          .select("id,email,display_name,role,active,created_at,device_name,last_login").order("created_at");
         const { data: js } = await admin.from("jobs").select("user_id");
         const count: Record<string, number> = {};
         (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
@@ -191,11 +216,10 @@ Deno.serve(async (req) => {
         if (id === me.id) throw new HttpError(400, "Không tự đổi quyền hay khoá chính mình được.");
         const patch: Record<string, unknown> = {};
         if (body.role === "admin" || body.role === "user") patch.role = body.role;
-        if (typeof body.active === "boolean") patch.active = body.active;
+        if (typeof body.active === "boolean") { patch.active = body.active; if (!body.active) patch.session_id = null; }
         if (typeof body.display_name === "string") patch.display_name = body.display_name.slice(0, 60);
         const { error } = await admin.from("profiles").update(patch).eq("id", id);
         if (error) throw new HttpError(500, error.message);
-        if (body.active === false) await admin.auth.admin.signOut(id).catch(() => {});
         return json({ ok: true });
       }
       case "admin_delete": {

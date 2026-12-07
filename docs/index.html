@@ -225,7 +225,8 @@ async function api(action, payload={}){
     headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+session.access_token},
     body: JSON.stringify({action, ...payload})});
   const j = await r.json().catch(()=>({error:'Máy chủ không phản hồi ('+r.status+')'}));
-  if(r.status===401 || r.status===403 && /khoá|cấp quyền/.test(j.error||'')){ await sb.auth.signOut(); showLogin(j.error); throw new Error(j.error); }
+  if(r.status===401 || r.status===409 || r.status===403 && /khoá|cấp quyền/.test(j.error||'')){
+    await sb.auth.signOut({scope:'local'}); showLogin(j.error); if(r.status===409) notify('Tài khoản vừa đăng nhập trên thiết bị khác'); throw new Error(j.error); }
   if(!r.ok) throw new Error(j.error || ('Lỗi '+r.status));
   return j;
 }
@@ -264,14 +265,31 @@ $('#verify').onclick = async ()=>{
   const { error } = await sb.auth.verifyOtp({ email: LS.get('email',''), token, type:'email' });
   $('#verify').disabled = false; $('#verify').textContent = 'Đăng nhập';
   if(error){ $('#loginerr').textContent = /expired|invalid/i.test(error.message) ? 'Mã sai hoặc đã hết hạn. Gửi lại mã mới nha.' : error.message; return; }
-  await enterApp();
+  await enterApp(true);
 };
 $('#code').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#verify').click(); });
-$('#logout').onclick = async ()=>{ await sb.auth.signOut(); LS.set('job',null); LS.set('job_status',''); showLogin(); };
+$('#logout').onclick = async ()=>{ await sb.auth.signOut({scope:'local'}); LS.set('job',null); LS.set('job_status',''); showLogin(); };
 
-async function enterApp(){
+function deviceName(){
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows'
+    : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Máy khác';
+  const br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /CriOS|Chrome\//.test(ua) ? 'Chrome'
+    : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : 'trình duyệt';
+  return os + ' · ' + br;
+}
+function fmtWhen(t){ return t ? new Date(t).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}) : ''; }
+async function enterApp(fresh){
   try{
     const r = await api('me');
+    if(r.other_device){
+      if(!fresh){ await sb.auth.signOut({scope:'local'}); notify('Tài khoản vừa đăng nhập trên thiết bị khác');
+        showLogin('Tài khoản vừa đăng nhập trên thiết bị khác ('+(r.profile.device_name||'không rõ')+'), nên máy này đã bị đăng xuất.'); return; }
+      const ok = confirm('Gmail này đang đăng nhập trên thiết bị khác: '+(r.profile.device_name||'không rõ')+
+        (r.profile.last_login?' (từ '+fmtWhen(r.profile.last_login)+')':'')+'.\n\nĐăng nhập ở máy này sẽ đăng xuất thiết bị kia. Tiếp tục?');
+      if(!ok){ await sb.auth.signOut({scope:'local'}); showLogin('Đã huỷ đăng nhập.'); return; }
+    }
+    if(fresh || !r.session_claimed || r.other_device) await api('claim', {device: deviceName()});
     me = r.profile; githubReady = r.github_ready;
   }catch(e){ showLogin(e.message); return; }
   $('#login').hidden = true; $('#app').hidden = false;
@@ -446,7 +464,8 @@ async function loadUsers(){
       const self = x.id===me.id;
       const li = document.createElement('li');
       if(!x.active) li.className='off';
-      li.innerHTML = `<div><div class="em"></div><div class="sub">${x.role==='admin'?'Admin':'Người dùng'} · ${x.jobs} video${x.active?'':' · đã khoá'}${self?' · (bạn)':''}</div></div>`+
+      li.innerHTML = `<div><div class="em"></div><div class="sub">${x.role==='admin'?'Admin':'Người dùng'} · ${x.jobs} video${x.active?'':' · đã khoá'}${self?' · (bạn)':''}</div>
+        <div class="sub">${x.device_name?'📱 '+esc(x.device_name)+' · đăng nhập '+fmtWhen(x.last_login):'Chưa đăng nhập lần nào'}</div></div>`+
         (self?'':`<div class="acts"><select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
           <button class="lock">${x.active?'🔒 Khoá':'🔓 Mở khoá'}</button><button class="del">🗑 Xoá</button></div>`);
       li.querySelector('.em').textContent = x.email;
@@ -503,7 +522,13 @@ function notify(msg){
   bellState();
   const { data:{ session } } = await sb.auth.getSession();
   if(session){ if(location.hash) history.replaceState(null,'',location.pathname); await enterApp(); } else showLogin();
-  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT') showLogin(); });
+  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT' && me) showLogin(); });
+  // kiểm tra định kỳ: máy này còn là thiết bị đang đăng nhập không
+  const check = async ()=>{ if(!me || document.hidden) return;
+    try{ const r = await api('me'); if(r.other_device){ await sb.auth.signOut({scope:'local'}); notify('Tài khoản vừa đăng nhập trên thiết bị khác');
+      showLogin('Tài khoản vừa đăng nhập trên thiết bị khác ('+(r.profile.device_name||'không rõ')+'), nên máy này đã bị đăng xuất.'); } }catch(e){} };
+  setInterval(check, 30000);
+  document.addEventListener('visibilitychange', check);
 })();
 </script>
 </body>
