@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#6b2731">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Studio Edit Video · Team Hoa Vinh</title>
+<style>
+  :root{
+    --bg:#141012; --card:#1e1719; --card2:#251c1e; --line:#3a2c2f; --text:#f3ebe6; --muted:#b9aaa4;
+    --maroon:#6b2731; --maroon2:#7a2c37; --pink:#e25d75; --gold:#e8c15a; --ok:#5ec27e; --err:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Be Vietnam Pro",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .hero{background:var(--maroon);height:230px;position:absolute;left:0;right:0;top:0;z-index:0}
+  .wrap{position:relative;z-index:1;max-width:520px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 16px 40px}
+  header{display:flex;align-items:center;gap:14px;margin:6px 4px 22px}
+  .logo{width:62px;height:62px;border-radius:50%;border:2.5px solid var(--gold);display:grid;place-items:center;
+    color:var(--gold);font-weight:800;font-size:22px;flex:none}
+  header h1{margin:0;font-size:27px;letter-spacing:.2px}
+  header p{margin:3px 0 0;color:#f0c9a8;font-size:15px}
+  .bell{margin-left:auto;width:62px;height:62px;border-radius:16px;border:1.5px solid #a2505d;background:#843341;
+    display:grid;place-items:center;color:#fff;cursor:pointer;flex:none}
+  .bell.on{background:#9b3a4a;border-color:var(--gold)}
+  .bell svg{width:26px;height:26px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px 18px;margin-bottom:16px}
+  .ttl{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+  .num{width:40px;height:40px;border-radius:50%;background:var(--maroon);color:var(--gold);display:grid;place-items:center;
+    font-weight:800;font-size:18px;flex:none}
+  .ttl h2{margin:0;font-size:21px}
+  input[type=text],input[type=password],input[type=url]{width:100%;background:#151012;border:1.5px solid var(--line);
+    color:var(--text);border-radius:14px;padding:17px 16px;font-size:17px;outline:none}
+  input:focus{border-color:var(--pink)}
+  .hint{color:var(--muted);font-size:14.5px;line-height:1.5;margin:12px 0 0}
+  .hint b{color:#ddd}
+  .def{color:var(--muted);font-size:15px;margin:-4px 0 12px}
+  .def b{color:var(--pink)}
+  .chips{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+  .chip{display:flex;align-items:center;gap:12px;background:#2a1f1c;border:1.5px solid var(--line);border-radius:16px;
+    padding:13px 14px;max-width:100%;cursor:pointer;user-select:none}
+  .chip.sel{border-color:var(--pink)}
+  .box{width:22px;height:22px;border-radius:6px;border:1.5px solid #6c5a5c;display:grid;place-items:center;flex:none}
+  .chip.sel .box{background:var(--maroon2);border-color:var(--maroon2)}
+  .box svg{width:14px;height:14px;display:none}
+  .chip.sel .box svg{display:block}
+  .cname{font-weight:600;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .star,.x{background:none;border:0;padding:4px;cursor:pointer;font-size:20px;line-height:1;color:#6c5a5c}
+  .star.on{color:var(--gold)}
+  .x{font-size:16px;color:#9d8f8c}
+  .add{margin-top:12px;background:#2a1f1c;border:1.5px solid var(--line);color:var(--pink);font-weight:700;font-size:17px;
+    border-radius:16px;padding:14px 18px;cursor:pointer}
+  .restore{background:none;border:0;color:var(--muted);text-decoration:underline;font-size:13px;margin-top:8px;cursor:pointer}
+  .go{width:100%;border:0;border-radius:22px;padding:22px;font-size:21px;font-weight:800;cursor:pointer;
+    background:linear-gradient(135deg,#b63f55,#7a2c37);color:#fff;display:flex;gap:12px;justify-content:center;align-items:center;
+    box-shadow:0 10px 30px rgba(182,63,85,.35)}
+  .go:disabled{background:#3a3032;color:#b5a8a3;box-shadow:none;cursor:not-allowed}
+  .gohint{text-align:center;color:var(--muted);font-size:15px;margin:12px 0 18px}
+  .empty{color:var(--muted);font-size:16px;line-height:1.55}
+  .empty b{color:#ddd}
+  .steps{list-style:none;margin:0;padding:0}
+  .steps li{display:flex;gap:12px;align-items:center;padding:9px 0;font-size:15.5px;color:var(--muted)}
+  .steps li.run{color:var(--text);font-weight:600}
+  .steps li.done{color:#d7ead9}
+  .steps li.error{color:var(--err)}
+  .ic{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:13px;border:1.5px solid #5a4a4c}
+  li.done .ic{background:var(--ok);border-color:var(--ok);color:#102}
+  li.error .ic{background:var(--err);border-color:var(--err);color:#200}
+  li.run .ic{border-color:var(--gold);border-top-color:transparent;animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .bar{height:8px;background:#2c2224;border-radius:9px;overflow:hidden;margin:12px 0 6px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--pink),var(--gold));transition:width .6s}
+  .meta{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+  details{margin-top:12px}
+  summary{color:var(--muted);font-size:13.5px;cursor:pointer}
+  pre{white-space:pre-wrap;font-size:12px;color:#c9bbb5;background:#120e0f;border-radius:12px;padding:10px;max-height:220px;overflow:auto}
+  video{width:100%;border-radius:16px;background:#000;max-height:70vh}
+  .row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .btn{flex:1;text-align:center;text-decoration:none;border-radius:14px;padding:14px;font-weight:700;font-size:16px;cursor:pointer;border:0}
+  .btn.p{background:var(--gold);color:#2a1a10}
+  .btn.s{background:#2a1f1c;color:var(--text);border:1.5px solid var(--line)}
+  .err{color:var(--err);font-size:14.5px;margin-top:10px;white-space:pre-wrap}
+  .hist{margin-top:14px;font-size:14px;color:var(--muted)}
+  .hist a{color:var(--pink)}
+  .foot{text-align:center;color:var(--muted);font-size:13px;line-height:1.6;margin-top:6px}
+  .pw{margin-top:12px}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2e2326;border:1px solid var(--line);
+    padding:12px 18px;border-radius:14px;font-size:15px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="hero"></div>
+<div class="wrap">
+  <header>
+    <div class="logo">HV</div>
+    <div><h1>Studio Edit Video</h1><p>Team Hoa Vinh · AI dựng video tự động</p></div>
+    <button class="bell" id="bell" title="Báo khi video xong">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+    </button>
+  </header>
+
+  <section class="card">
+    <div class="ttl"><div class="num">1</div><h2>Link Drive chứa video</h2></div>
+    <input id="link" type="url" inputmode="url" autocomplete="off" placeholder="Dán link thư mục Google Drive">
+    <p class="hint">Thư mục gồm voice gốc và cảnh trám. Nhớ mở quyền <b>“Bất kỳ ai có đường liên kết”</b> để AI đọc được.</p>
+    <div class="pw" id="pwbox" hidden>
+      <input id="pw" type="password" autocomplete="off" placeholder="Dán mã kết nối GitHub (github_pat_...)">
+      <p class="hint">Chỉ cần dán <b>1 lần</b>, mã được lưu riêng trên máy này. Ai có mã này mới edit được.</p>
+      <div id="repobox" hidden style="display:flex;gap:8px;margin-top:10px">
+        <input id="owner" type="text" placeholder="Tên GitHub (vd Kuroko2301)">
+        <input id="repo" type="text" placeholder="Tên kho (studio-edit-video)">
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="ttl"><div class="num">2</div><h2>Skill phong cách</h2></div>
+    <p class="def">Mặc định: <b id="defname">—</b></p>
+    <div class="chips" id="chips"></div>
+    <button class="add" id="addbtn">+ Thêm skill khác</button>
+    <input type="file" id="zip" accept=".zip,application/zip" multiple hidden>
+    <div><button class="restore" id="restore" hidden>Hiện lại skill mẫu đã ẩn</button></div>
+    <p class="hint">Thêm skill bằng <b>tệp ZIP</b> từ điện thoại, tên skill lấy theo tên tệp. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
+  </section>
+
+  <button class="go" id="go" disabled>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>
+    Edit Video Tự Động
+  </button>
+  <p class="gohint" id="gohint">Cần dán link Drive hợp lệ</p>
+
+  <section class="card">
+    <div class="ttl"><div class="num">3</div><h2>Trạng thái AI đang edit</h2></div>
+    <div id="status"><p class="empty">Chưa có video nào. Dán link Drive, chọn skill rồi bấm <b>Edit Video Tự Động</b>.</p></div>
+  </section>
+
+  <section class="card">
+    <div class="ttl"><div class="num">4</div><h2>Video đã edit xong</h2></div>
+    <div id="result"><p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p></div>
+    <div class="hist" id="hist"></div>
+  </section>
+
+  <p class="foot" id="foot">Máy edit miễn phí của GitHub: video được giữ 3 ngày, nhớ tải về nha.</p>
+  <p class="foot"><button class="restore" id="settings">⚙ Đổi mã kết nối</button></p>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const LS = {
+  get:(k,d)=>{try{const v=localStorage.getItem('hv_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
+  set:(k,v)=>localStorage.setItem('hv_'+k,JSON.stringify(v))
+};
+const BUILTIN = [{id:'sang-trong',name:'Skill mẫu – Sang trọng'},{id:'eva-review-nha',name:'EVA – Review nhà'}];
+const WORKFLOW = 'edit-video.yml';
+const KEEP_DAYS = 3;
+let skills = [];
+let selected = new Set(LS.get('selected', null) || []);
+let pollTimer = null;
+
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),3000)}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+// ---------- kết nối GitHub ----------
+function repoInfo(){
+  let owner = LS.get('owner',''), repo = LS.get('repo','');
+  if(location.hostname.endsWith('.github.io')){
+    owner = owner || location.hostname.split('.')[0];
+    repo = repo || (location.pathname.split('/').filter(Boolean)[0] || location.hostname);
+  }
+  return {owner, repo, token: LS.get('token','')};
+}
+async function gh(path, opt={}){
+  const {owner, repo, token} = repoInfo();
+  const url = path.startsWith('http') ? path : `https://api.github.com/repos/${owner}/${repo}${path}`;
+  const r = await fetch(url, {...opt, headers:{'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
+    ...(token?{'Authorization':'Bearer '+token}:{}), ...(opt.headers||{})}});
+  if(r.status===401) throw new Error('Mã kết nối sai hoặc đã hết hạn. Bấm “Đổi mã kết nối” để dán mã mới.');
+  if(r.status===403 || r.status===429){ const j=await r.json().catch(()=>({})); throw new Error('GitHub từ chối: '+(j.message||r.status)); }
+  return r;
+}
+function showConn(){
+  const {owner, repo, token} = repoInfo();
+  $('#pwbox').hidden = !!token && !!owner && !!repo;
+  $('#repobox').hidden = location.hostname.endsWith('.github.io');
+  $('#owner').value = owner; $('#repo').value = repo;
+}
+$('#pw').addEventListener('change', async ()=>{
+  const t = $('#pw').value.trim(); if(!t) return;
+  LS.set('token', t);
+  try{
+    const r = await gh('');
+    if(!r.ok) throw new Error('Không tìm thấy kho code '+repoInfo().owner+'/'+repoInfo().repo);
+    const j = await r.json();
+    if(j.permissions && !j.permissions.push) throw new Error('Mã này chưa có quyền ghi vào kho');
+    toast('Kết nối GitHub thành công 💕'); showConn();
+  }catch(e){ toast(e.message); }
+  validate();
+});
+$('#owner').addEventListener('input', ()=>LS.set('owner',$('#owner').value.trim()));
+$('#repo').addEventListener('input', ()=>LS.set('repo',$('#repo').value.trim()));
+$('#settings').onclick = ()=>{ $('#pwbox').hidden = false; $('#pw').value=''; $('#pw').focus(); window.scrollTo({top:0,behavior:'smooth'}); };
+
+// ---------- IndexedDB lưu skill ZIP trên máy ----------
+function db(){return new Promise((res,rej)=>{const r=indexedDB.open('hv-studio',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('skills',{keyPath:'id'});
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function dbAll(){const d=await db();return new Promise(res=>{const q=d.transaction('skills').objectStore('skills').getAll();q.onsuccess=()=>res(q.result||[])})}
+async function dbPut(o){const d=await db();return new Promise(res=>{const t=d.transaction('skills','readwrite');t.objectStore('skills').put(o);t.oncomplete=res})}
+async function dbDel(id){const d=await db();return new Promise(res=>{const t=d.transaction('skills','readwrite');t.objectStore('skills').delete(id);t.oncomplete=res})}
+
+async function loadSkills(){
+  const hidden = LS.get('hidden', []);
+  const b = BUILTIN.filter(s=>!hidden.includes(s.id)).map(s=>({id:'b:'+s.id,name:s.name,builtin:true}));
+  const z = (await dbAll()).map(s=>({id:s.id,name:s.name,builtin:false,blob:s.blob}));
+  skills = [...b, ...z];
+  let def = LS.get('default', null);
+  if(!def || !skills.find(s=>s.id===def)){ def = skills[0]?.id || null; LS.set('default', def); }
+  if(def) selected.add(def); // mở web: skill mặc định luôn được chọn sẵn
+  selected = new Set([...selected].filter(id=>skills.find(s=>s.id===id)));
+  LS.set('selected',[...selected]);
+  $('#restore').hidden = hidden.length===0;
+  render();
+}
+function render(){
+  const def = LS.get('default', null);
+  $('#defname').textContent = skills.find(s=>s.id===def)?.name || 'chưa có';
+  const box = $('#chips'); box.innerHTML='';
+  for(const s of skills){
+    const el = document.createElement('div');
+    el.className = 'chip'+(selected.has(s.id)?' sel':'');
+    el.innerHTML = `<span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.5"><path d="M5 12l5 5L20 7"/></svg></span>
+      <span class="cname"></span>
+      <button class="star ${s.id===def?'on':''}" title="Đặt làm mặc định">★</button>
+      <button class="x" title="Xoá skill">✕</button>`;
+    el.querySelector('.cname').textContent = s.name;
+    el.onclick = ()=>{ selected.has(s.id)?selected.delete(s.id):selected.add(s.id); LS.set('selected',[...selected]); render(); };
+    el.querySelector('.star').onclick = e=>{ e.stopPropagation(); LS.set('default', s.id); selected.add(s.id); LS.set('selected',[...selected]); render(); toast('Đã đặt “'+s.name+'” làm mặc định ⭐'); };
+    el.querySelector('.x').onclick = async e=>{ e.stopPropagation();
+      if(!confirm('Xoá skill “'+s.name+'”?')) return;
+      if(s.builtin){ const h=LS.get('hidden',[]); h.push(s.id.slice(2)); LS.set('hidden',h); }
+      else await dbDel(s.id);
+      selected.delete(s.id); LS.set('selected',[...selected]); loadSkills(); };
+    box.appendChild(el);
+  }
+  validate();
+}
+$('#addbtn').onclick = ()=>$('#zip').click();
+$('#zip').onchange = async e=>{
+  for(const f of e.target.files){
+    if(!/\.zip$/i.test(f.name)){ toast('Chỉ nhận tệp .zip'); continue; }
+    if(f.size > 20*1024*1024){ toast('Tệp skill quá lớn (tối đa 20MB)'); continue; }
+    const id = 'z:'+Date.now()+Math.random().toString(36).slice(2,6);
+    const name = f.name.replace(/\.zip$/i,'').replace(/[_]+/g,' ').trim();
+    await dbPut({id, name, blob: f});
+    selected.add(id);
+  }
+  LS.set('selected',[...selected]); e.target.value=''; await loadSkills(); toast('Đã thêm skill ✨');
+};
+$('#restore').onclick = ()=>{ LS.set('hidden',[]); loadSkills(); };
+
+// ---------- link + nút ----------
+const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/(drive\/(u\/\d+\/)?folders\/|file\/d\/|open\?id=|drive\/.*folders\/)[\w-]+/;
+function validate(){
+  const ok = DRIVE.test($('#link').value.trim());
+  const conn = !!repoInfo().token;
+  const busy = LS.get('job_status','') === 'running';
+  $('#go').disabled = !ok || !conn || selected.size===0 || busy;
+  $('#gohint').textContent = !conn ? 'Cần dán mã kết nối GitHub ở ô số 1' : !ok ? 'Cần dán link Drive hợp lệ' :
+    selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :
+    busy ? 'Đang edit video trước, chờ xíu nha' : `Sẵn sàng edit với ${selected.size} skill ✨`;
+}
+$('#link').addEventListener('input', ()=>{ LS.set('link',$('#link').value.trim()); validate(); });
+
+function b64(buf){ let s=''; const a=new Uint8Array(buf); for(let i=0;i<a.length;i+=0x8000) s+=String.fromCharCode.apply(null,a.subarray(i,i+0x8000)); return btoa(s); }
+async function uploadSkill(s){
+  const buf = await s.blob.arrayBuffer();
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16);
+  const path = `skills/${hash}.zip`;
+  const r = await gh(`/contents/${path}`);
+  if(r.status===404){
+    const put = await gh(`/contents/${path}`, {method:'PUT', body: JSON.stringify({message:`Thêm skill ${s.name}`, content: b64(buf)})});
+    if(!put.ok){ const j=await put.json().catch(()=>({})); throw new Error('Không tải được skill “'+s.name+'”: '+(j.message||put.status)); }
+  }
+  return {path, name: s.name};
+}
+
+$('#go').onclick = async ()=>{
+  const chosen = skills.filter(s=>selected.has(s.id));
+  const def = LS.get('default',null);
+  chosen.sort((a,b)=>(a.id===def?-1:0)-(b.id===def?-1:0));
+  $('#go').disabled = true;
+  try{
+    $('#gohint').textContent = 'Đang gửi skill lên GitHub...';
+    const zs = [];
+    for(const s of chosen.filter(s=>!s.builtin)) zs.push(await uploadSkill(s));
+    $('#gohint').textContent = 'Đang gọi máy edit...';
+    const job = 'edit-' + new Date().toISOString().replace(/[-:T]/g,'').slice(0,12) + '-' + Math.random().toString(36).slice(2,7);
+    const inputs = {job_id: job, drive_url: $('#link').value.trim(),
+      builtin: JSON.stringify(chosen.filter(s=>s.builtin).map(s=>s.id.slice(2))), skills: JSON.stringify(zs)};
+    const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, {method:'POST',
+      body: JSON.stringify({ref:'main', inputs, return_run_details:true})});
+    if(!r.ok && r.status!==204){ const j=await r.json().catch(()=>({})); throw new Error('Không gọi được máy edit: '+(j.message||r.status)); }
+    let runId = null;
+    if(r.status===200){ const j = await r.json().catch(()=>({})); runId = j.workflow_run_id || j.id || null; }
+    LS.set('job', {id: job, run: runId, skills: chosen.map(s=>s.name), t: Date.now()});
+    LS.set('job_status','running'); validate();
+    $('#status').innerHTML = '<p class="empty">⏳ Đã gửi! Đang chờ máy GitHub nhận việc...</p>';
+    startPoll();
+    $('#status').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(err){ toast(err.message); $('#gohint').textContent = err.message; $('#go').disabled=false; }
+};
+
+// ---------- trạng thái ----------
+function fmtTime(s){ s=Math.max(0,Math.round(s)); return (s>=60?Math.floor(s/60)+' phút ':'')+(s%60)+' giây'; }
+async function findRun(job){
+  if(job.run) return job.run;
+  const r = await gh(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=20`);
+  const j = await r.json();
+  const run = (j.workflow_runs||[]).find(x=>x.display_title===job.id || x.name===job.id);
+  if(run){ job.run = run.id; LS.set('job', job); }
+  return job.run;
+}
+function mapSteps(steps){
+  const prep = steps.filter(s=>/^(Chuẩn bị|Set up job|Run actions|Post )/.test(s.name));
+  const main = steps.filter(s=>/^\d\./.test(s.name));
+  const st = s => s.status!=='completed' ? (s.status==='in_progress'?'run':'wait') : (s.conclusion==='success'?'done':s.conclusion==='skipped'?'wait':'error');
+  let prepState = 'wait';
+  if(prep.length){ const ss = prep.filter(s=>!/^Post /.test(s.name)).map(st);
+    prepState = ss.includes('error')?'error': ss.every(x=>x==='done')?'done': ss.some(x=>x!=='wait')?'run':'wait'; }
+  return [{name:'Chuẩn bị máy edit', state: prepState}, ...main.map(s=>({name:s.name.replace(/^\d\.\s*/,''), state: st(s)}))];
+}
+function drawStatus(job, run, steps, errMsg){
+  const n = Math.max(steps.length,1);
+  const done = steps.filter(s=>s.state==='done').length;
+  const running = steps.some(s=>s.state==='run');
+  let pct = (done + (running?0.5:0))/n*100;
+  if(run && run.conclusion==='success') pct = 100;
+  const started = run && run.run_started_at ? Date.parse(run.run_started_at) : job.t;
+  const ended = run && run.status==='completed' ? Date.parse(run.updated_at) : Date.now();
+  const queued = !run || run.status==='queued' || run.status==='waiting' || run.status==='pending';
+  $('#status').innerHTML = (queued?'<p class="empty">⏳ Đang chờ máy GitHub nhận việc (thường dưới 1 phút)...</p>':'') +
+    `<ul class="steps">${steps.map(s=>`<li class="${s.state}"><span class="ic">${s.state==='done'?'✓':s.state==='error'?'!':''}</span>${esc(s.name)}</li>`).join('')}</ul>
+    <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <div class="meta"><span>${run&&run.conclusion==='success'?'Hoàn tất 🎉':run&&run.status==='completed'?'Bị lỗi':Math.round(pct)+'%'}</span><span>Đã chạy ${fmtTime((ended-started)/1000)}</span></div>
+    <div class="meta" style="margin-top:6px"><span>Skill: ${(job.skills||[]).map(esc).join(' + ')}</span></div>
+    ${errMsg?`<div class="err">😥 ${esc(errMsg)}</div>`:''}
+    ${run?`<details><summary>Xem chi tiết trên GitHub</summary><p class="hint"><a style="color:var(--pink)" href="${run.html_url}" target="_blank" rel="noopener">Mở nhật ký đầy đủ</a></p></details>`:''}`;
+}
+async function poll(){
+  const job = LS.get('job', null); if(!job) return stopPoll();
+  try{
+    const runId = await findRun(job);
+    if(!runId){ drawStatus(job, null, [], ''); return; }
+    const run = await (await gh(`/actions/runs/${runId}`)).json();
+    const jobs = await (await gh(`/actions/runs/${runId}/jobs`)).json();
+    const steps = mapSteps((jobs.jobs&&jobs.jobs[0]&&jobs.jobs[0].steps)||[]);
+    let err = '';
+    if(run.status==='completed' && run.conclusion!=='success'){
+      err = run.conclusion==='cancelled' ? 'Đã huỷ.' : 'Edit bị lỗi.';
+      try{
+        const cr = jobs.jobs[0].check_run_url;
+        const an = await (await gh(cr + '/annotations')).json();
+        const m = (an||[]).filter(a=>a.annotation_level==='failure' && !/Process completed with exit code/.test(a.message)).map(a=>a.message);
+        if(m.length) err = m.join('\n');
+      }catch(e){}
+    }
+    drawStatus(job, run, steps.length?steps:[], err);
+    if(run.status==='completed'){
+      stopPoll();
+      LS.set('job_status', run.conclusion==='success'?'done':'error'); validate();
+      if(run.conclusion==='success'){ await showResult(job); notify('Video đã edit xong 🎉'); }
+      else notify('Edit video bị lỗi 😥');
+    }
+  }catch(e){ toast(e.message); }
+}
+function startPoll(){ stopPoll(); poll(); pollTimer = setInterval(poll, 5000); }
+function stopPoll(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; }
+
+async function videoUrl(jobId){
+  const r = await gh('/releases/tags/videos');
+  if(!r.ok) return null;
+  const rel = await r.json();
+  const a = (rel.assets||[]).find(x=>x.name===jobId+'.mp4');
+  return a ? a.browser_download_url : null;
+}
+async function showResult(job){
+  const url = await videoUrl(job.id);
+  if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
+  $('#result').innerHTML = `<video src="${url}#t=0.1" controls playsinline preload="metadata"></video>
+    <div class="row"><a class="btn p" href="${url}" download>⬇ Tải video</a>
+    <button class="btn s" id="again">Edit video khác</button></div>
+    <p class="hint">Điện thoại: bấm Tải video, video sẽ nằm trong mục Tải xuống / app Tệp.</p>`;
+  $('#again').onclick = ()=>{ LS.set('job',null); LS.set('job_status',''); $('#link').value=''; LS.set('link',''); validate();
+    $('#status').innerHTML='<p class="empty">Chưa có video nào. Dán link Drive, chọn skill rồi bấm <b>Edit Video Tự Động</b>.</p>';
+    $('#result').innerHTML='<p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p>'; renderHist(); window.scrollTo({top:0,behavior:'smooth'}); };
+  const h = LS.get('history', []);
+  if(!h.find(x=>x.id===job.id)){ h.unshift({id:job.id, t:Date.now(), url}); LS.set('history', h.slice(0,10)); }
+  renderHist(job.id);
+}
+function renderHist(cur){
+  const h = LS.get('history', []).filter(x=>x.id!==cur && Date.now()-x.t < KEEP_DAYS*86400e3);
+  $('#hist').innerHTML = h.length ? 'Video gần đây: ' + h.map(x=>`<a href="${x.url}">${new Date(x.t).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
+}
+
+// ---------- chuông báo ----------
+function bellState(){ $('#bell').classList.toggle('on', LS.get('notify',false) && 'Notification' in window && Notification.permission==='granted'); }
+$('#bell').onclick = async ()=>{
+  if(!('Notification' in window)){ toast('Trình duyệt này chưa hỗ trợ thông báo.'); return; }
+  const p = await Notification.requestPermission();
+  LS.set('notify', p==='granted'); bellState();
+  toast(p==='granted' ? 'Sẽ báo khi video xong 🔔' : 'Chưa cho phép thông báo');
+};
+function notify(msg){
+  toast(msg);
+  if(LS.get('notify',false) && 'Notification' in window && Notification.permission==='granted'){
+    try{ new Notification('Studio Edit Video', {body: msg}); }catch(e){}
+  }
+}
+
+// ---------- khởi động ----------
+(async ()=>{
+  $('#link').value = LS.get('link','');
+  showConn();
+  await loadSkills();
+  bellState(); renderHist(null);
+  const job = LS.get('job', null);
+  if(job){ if(LS.get('job_status','')==='done'){ poll(); } else startPoll(); }
+})();
+</script>
+</body>
+</html>

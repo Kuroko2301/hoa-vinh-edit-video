@@ -1,0 +1,853 @@
+"""Bộ máy edit video tự động của Studio Edit Video (Team Hoa Vinh).
+
+Quy trình: tải thư mục Drive -> nhận diện voice gốc / cảnh trám -> Whisper nghe lời
+-> cắt khoảng lặng + từ đệm -> ghép cảnh trám -> chỉnh màu, phụ đề, chữ nhấn,
+tiêu đề, logo -> xuất video dọc 1080x1920.
+"""
+import copy
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import unicodedata
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FONTS_DIR = os.environ.get("FONTS_DIR", os.path.join(HERE, "fonts"))
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".3gp", ".mts"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".amr"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+ASSET_EXT = {".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".mp3", ".wav", ".m4a", ".json", ".md", ".txt"}
+
+VOICE_WORDS = ["voice", "giong", "goc", "review", "aroll", "a-roll", "main", "chinh", "thu am", "loi"]
+FILLER_WORDS = ["tram", "broll", "b-roll", "canh", "source", "phu", "chen"]
+
+# ---------------------------------------------------------------- skill ----
+DEFAULTS = {
+    "name": "Mặc định",
+    "output": {"width": 1080, "height": 1920, "fps": 30, "crf": 20, "preset": "veryfast"},
+    "whisper": {"model": "medium", "language": "vi", "prompt": ""},
+    "cut": {
+        "enabled": True, "max_gap": 0.5, "pad_before": 0.12, "pad_after": 0.18, "tail": 0.7,
+        "fillers": ["à", "ừ", "ờ", "ừm", "ờm", "ơ", "ưm", "ừa", "hmm", "hừm", "ầy", "uh", "um"],
+    },
+    "grade": {"preset": "natural", "filter": ""},
+    "replace": {"tỷ": "ty", "Tỷ": "Ty", "TỶ": "TY", "tỉ": "ty", "Tỉ": "Ty"},
+    "subtitles": {
+        "enabled": True, "font": "Be Vietnam Pro Black", "size": 76, "color": "#FFFFFF",
+        "highlight": "#FFE000", "outline": "#000000", "outline_width": 6, "y": 1440,
+        "words_per_line": 4, "uppercase": False,
+    },
+    "emphasis": {
+        "enabled": False, "font": "Be Vietnam Pro Black", "size": 120, "color": "#FFE000",
+        "outline": "#000000", "y": 560, "duration": 2.0,
+        "kinds": ["price", "area", "dims", "floors", "rooms", "district"],
+    },
+    "title": {
+        "enabled": False, "auto": False, "lines": [], "hook": "", "duration": 5.0,
+        "font": "Be Vietnam Pro Black", "size": 92, "color": "#FFFFFF", "accent": "#FFE000",
+        "y": [460, 590, 715],
+    },
+    "broll": {"enabled": True, "start": 3.0, "every": 6.0, "length": 2.5, "fill_length": 3.5},
+    "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
+    "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
+    "ending": {"fade": 0.3},
+}
+
+GRADES = {
+    "natural": "eq=contrast=1.04:saturation=1.08",
+    "sang_trong": "eq=contrast=1.08:brightness=0.01:saturation=0.92:gamma=0.98,"
+                  "colorbalance=rs=0.03:gs=0.0:bs=-0.03:rh=0.03:bh=-0.04,vignette=angle=PI/5",
+    "mat_sang": "eq=contrast=1.05:brightness=0.035:saturation=1.12:gamma=1.05,"
+                "colortemperature=temperature=8000:mix=0.8",
+    "trong_treo": "eq=contrast=1.02:brightness=0.04:saturation=1.05:gamma=1.08,"
+                  "colortemperature=temperature=7200:mix=0.5",
+    "dien_anh": "eq=contrast=1.12:saturation=0.85,colorbalance=rs=-0.04:bs=0.05:rh=0.05:bh=-0.05,"
+                "vignette=angle=PI/4",
+}
+
+BUILTIN_SKILLS = {
+    "sang-trong": {
+        "name": "Skill mẫu – Sang trọng",
+        "grade": {"preset": "sang_trong"},
+        "subtitles": {"font": "Be Vietnam Pro Black", "size": 64, "highlight": "#F5C451", "words_per_line": 4},
+        "emphasis": {"enabled": True, "color": "#F5C451", "size": 112},
+        "broll": {"every": 6.0, "length": 2.5},
+        "audio": {"denoise": True},
+    },
+    "eva-review-nha": {
+        "name": "EVA – Review nhà",
+        "output": {"fps": 60, "crf": 19},
+        "grade": {"preset": "mat_sang"},
+        "subtitles": {"font": "Be Vietnam Pro Black", "size": 66, "highlight": "#FFE000", "y": 1440},
+        "emphasis": {"enabled": True, "color": "#FFE000", "size": 124, "y": 536, "duration": 2.0},
+        "title": {"enabled": True, "auto": True, "hook": "Căn này có đáng tiền?", "duration": 6.0},
+        "broll": {"start": 4.0, "every": 6.0, "length": 2.4},
+        "ending": {"fade": 0.3},
+    },
+}
+
+
+def deep_merge(base, extra):
+    out = copy.deepcopy(base)
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def safe_extract_zip(zip_path, dest, max_total=200 * 1024 * 1024):
+    """Giải nén an toàn: chỉ lấy tệp tài nguyên, không cho thoát khỏi thư mục."""
+    os.makedirs(dest, exist_ok=True)
+    total = 0
+    found = []
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename.replace("\\", "/")
+            if "__MACOSX" in name or os.path.basename(name).startswith("."):
+                continue
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in ASSET_EXT:
+                continue
+            total += info.file_size
+            if total > max_total:
+                raise ValueError("Skill ZIP quá lớn (tối đa 200MB)")
+            target = os.path.normpath(os.path.join(dest, os.path.basename(name)))
+            if not target.startswith(os.path.abspath(dest)):
+                continue
+            with z.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            found.append(target)
+    return found
+
+
+def load_skill_zip(zip_path, dest, display_name):
+    """Đọc skill.json trong ZIP. Đường dẫn file (logo, nhạc, font) đổi thành đường dẫn thật."""
+    safe_extract_zip(zip_path, dest)
+    cfg = {}
+    sj = os.path.join(dest, "skill.json")
+    if os.path.exists(sj):
+        with open(sj, encoding="utf-8") as f:
+            cfg = json.load(f)
+    note = "" if cfg else "không có skill.json, dùng cài đặt mặc định"
+    cfg.setdefault("name", display_name)
+    for sect, key in (("logo", "file"), ("audio", "music")):
+        val = (cfg.get(sect) or {}).get(key)
+        if val:
+            p = os.path.join(dest, os.path.basename(val))
+            cfg[sect][key] = p if os.path.exists(p) else ""
+    cfg["_fonts_dir"] = dest
+    return cfg, note
+
+
+def combine_skills(skill_cfgs):
+    cfg = copy.deepcopy(DEFAULTS)
+    fonts = [FONTS_DIR]
+    names = []
+    for s in skill_cfgs:
+        if s.get("_fonts_dir"):
+            fonts.append(s["_fonts_dir"])
+        names.append(s.get("name", "?"))
+        cfg = deep_merge(cfg, {k: v for k, v in s.items() if not k.startswith("_")})
+    cfg["name"] = " + ".join(names) if names else DEFAULTS["name"]
+    cfg["_fonts_dirs"] = fonts
+    return cfg
+
+
+# --------------------------------------------------------------- helpers ----
+def run(cmd, log=None, timeout=None):
+    if log:
+        log("$ " + " ".join(cmd[:6]) + (" ..." if len(cmd) > 6 else ""))
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0:
+        tail = (p.stderr or "")[-1500:]
+        raise RuntimeError(f"Lệnh {cmd[0]} lỗi:\n{tail}")
+    return p.stdout
+
+
+def run_ffmpeg_progress(cmd, total_sec, on_pct, log=None):
+    cmd = cmd[:1] + ["-progress", "pipe:1", "-nostats"] + cmd[1:]
+    if log:
+        log("$ ffmpeg ... (xuất video)")
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    import threading
+    err_lines = []
+
+    def read_err():
+        for line in p.stderr:
+            err_lines.append(line)
+            if len(err_lines) > 200:
+                err_lines.pop(0)
+    t = threading.Thread(target=read_err, daemon=True)
+    t.start()
+    for line in p.stdout:
+        if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+            try:
+                us = int(line.split("=")[1])
+                on_pct(min(99.0, us / 1e6 / max(total_sec, 0.1) * 100))
+            except ValueError:
+                pass
+    p.wait()
+    t.join(timeout=2)
+    if p.returncode != 0:
+        raise RuntimeError("ffmpeg lỗi khi xuất:\n" + "".join(err_lines[-25:]))
+
+
+def probe(path):
+    out = run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path])
+    d = json.loads(out)
+    info = {"duration": float(d.get("format", {}).get("duration") or 0), "video": None, "audio": False}
+    for s in d.get("streams", []):
+        if s.get("codec_type") == "video" and not info["video"]:
+            if (s.get("disposition") or {}).get("attached_pic"):
+                continue
+            w, h = int(s.get("width") or 0), int(s.get("height") or 0)
+            rot = 0
+            for sd in s.get("side_data_list", []) or []:
+                if "rotation" in sd:
+                    rot = int(float(sd["rotation"]))
+            if "rotate" in (s.get("tags") or {}):
+                rot = int(s["tags"]["rotate"])
+            if abs(rot) % 180 == 90:
+                w, h = h, w
+            info["video"] = {"w": w, "h": h, "transfer": s.get("color_transfer", ""),
+                             "dur": float(s.get("duration") or 0)}
+        elif s.get("codec_type") == "audio":
+            info["audio"] = True
+    return info
+
+
+_ZSCALE = None
+
+
+def has_zscale():
+    global _ZSCALE
+    if _ZSCALE is None:
+        try:
+            _ZSCALE = "zscale" in run(["ffmpeg", "-hide_banner", "-filters"])
+        except Exception:
+            _ZSCALE = False
+    return _ZSCALE
+
+
+def sdr_filter(vinfo):
+    """Video iPhone HDR (HLG/PQ) -> SDR bt709 để màu không bị bệt."""
+    if vinfo and vinfo.get("transfer") in ("arib-std-b67", "smpte2084") and has_zscale():
+        return ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,")
+    return ""
+
+
+def fit_filter(inp, out, vinfo, W, H, fps, is_image=False):
+    """Đưa 1 nguồn về khung dọc W x H: dọc thì cắt đầy khung, ngang thì nền mờ."""
+    w, h = (vinfo or {}).get("w", W), (vinfo or {}).get("h", H)
+    pre = sdr_filter(vinfo)
+    if h and w / h <= 0.75:
+        return (f"[{inp}]{pre}scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},setsar=1,fps={fps},format=yuv420p[{out}]")
+    return (f"[{inp}]{pre}split[{out}s1][{out}s2];"
+            f"[{out}s1]scale={W // 4}:{H // 4}:force_original_aspect_ratio=increase,crop={W // 4}:{H // 4},"
+            f"boxblur=10:2,eq=brightness=-0.08,scale={W}:{H}[{out}bg];"
+            f"[{out}s2]scale={W}:-2[{out}fg];"
+            f"[{out}bg][{out}fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps},format=yuv420p[{out}]")
+
+
+def image_filter(inp, out, path, W, H, fps, L):
+    """Ảnh: đặt vừa khung (ảnh ngang có nền mờ) rồi zoom nhẹ 1.00 -> 1.08."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+    except Exception:
+        w, h = W, H
+    frames = max(1, int(L * fps))
+    return (fit_filter(inp, out + "f", {"w": w, "h": h}, W, H, fps) + ";"
+            f"[{out}f]scale={W * 2}:{H * 2},zoompan=z='1+0.08*on/{frames}':d=1:s={W}x{H}:fps={fps},"
+            f"trim=duration={L:.2f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[{out}]")
+
+
+def strip_accents(s):
+    s = unicodedata.normalize("NFD", s.lower()).replace("đ", "d")
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
+
+
+# ------------------------------------------------------------ download ----
+def download_drive(url, dest, log):
+    import gdown
+    os.makedirs(dest, exist_ok=True)
+    if "/folders/" in url:
+        files = gdown.download_folder(url=url, output=dest, quiet=True, remaining_ok=True,
+                                      use_cookies=False)
+        if not files:
+            raise RuntimeError("Không tải được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
+    else:
+        out = gdown.download(url=url, output=dest + "/", quiet=True, fuzzy=True, use_cookies=False)
+        if not out:
+            raise RuntimeError("Không tải được tệp. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
+    found = []
+    for root, _, names in os.walk(dest):
+        for n in names:
+            found.append(os.path.join(root, n))
+    log(f"Đã tải {len(found)} tệp từ Drive")
+    return found
+
+
+def classify(files, log):
+    media = []
+    for f in sorted(files):
+        ext = os.path.splitext(f)[1].lower()
+        if ext in VIDEO_EXT or ext in AUDIO_EXT or ext in IMAGE_EXT:
+            media.append(f)
+    if not media:
+        raise RuntimeError("Thư mục không có video / âm thanh / ảnh nào.")
+    infos = {}
+    for f in media:
+        ext = os.path.splitext(f)[1].lower()
+        if ext in IMAGE_EXT:
+            infos[f] = {"kind": "image"}
+            continue
+        try:
+            pi = probe(f)
+        except Exception:
+            log(f"Bỏ qua tệp không đọc được: {os.path.basename(f)}")
+            continue
+        pi["kind"] = "video" if pi["video"] else ("audio" if pi["audio"] else "bad")
+        infos[f] = pi
+
+    def score(f):
+        key = strip_accents(os.path.relpath(f))
+        return any(w in key for w in VOICE_WORDS), any(w in key for w in FILLER_WORDS)
+
+    cands = [f for f, i in infos.items() if i["kind"] in ("audio", "video") and i.get("audio")]
+    if not cands:
+        raise RuntimeError("Không tìm thấy voice gốc (tệp có tiếng nói).")
+    named = [f for f in cands if score(f)[0] and not score(f)[1]]
+    audios = [f for f in cands if infos[f]["kind"] == "audio"]
+    pool = named or audios or cands
+    voice = max(pool, key=lambda f: infos[f]["duration"])
+    fillers = [f for f, i in infos.items() if f != voice and i["kind"] in ("video", "image")]
+    log(f"Voice gốc: {os.path.basename(voice)} ({infos[voice]['duration']:.0f}s) · "
+        f"Cảnh trám: {len(fillers)} tệp")
+    return voice, infos[voice], [(f, infos[f]) for f in fillers]
+
+
+# ------------------------------------------------------------ whisper ----
+_MODELS = {}
+
+
+def transcribe(wav, cfg, log):
+    from faster_whisper import WhisperModel
+    name = cfg["whisper"].get("model", "medium")
+    if name not in _MODELS:
+        log(f"Nạp mô hình Whisper '{name}'...")
+        _MODELS.clear()
+        _MODELS[name] = WhisperModel(name, device="cpu", compute_type="int8",
+                                     cpu_threads=max(1, os.cpu_count() or 2))
+    model = _MODELS[name]
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+                         capture_output=True, check=True).stdout
+    audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+    segs, _ = model.transcribe(
+        audio, language=cfg["whisper"].get("language", "vi"), word_timestamps=True,
+        initial_prompt=cfg["whisper"].get("prompt") or None, vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 300}, beam_size=5)
+    words = []
+    for s in segs:
+        for w in s.words or []:
+            t = w.word.strip()
+            if t:
+                words.append({"w": t, "s": float(w.start), "e": float(w.end)})
+    log(f"Whisper nghe được {len(words)} từ")
+    return words
+
+
+def norm_word(w):
+    return re.sub(r"[^\wÀ-ỹ]", "", w.lower())
+
+
+def plan_cuts(words, total, cfg, log):
+    c = cfg["cut"]
+    fillers = {norm_word(x) for x in c.get("fillers", [])}
+    kept = [w for w in words if norm_word(w["w"]) not in fillers]
+    dropped = len(words) - len(kept)
+    if not kept:
+        log("Không nghe được lời nói, giữ nguyên âm thanh")
+        return [(0.0, total)], [], total
+    if not c.get("enabled", True):
+        segs = [(0.0, total)]
+    else:
+        groups = [[kept[0]]]
+        for w in kept[1:]:
+            if w["s"] - groups[-1][-1]["e"] > c["max_gap"]:
+                groups.append([w])
+            else:
+                groups[-1].append(w)
+        segs = []
+        for i, g in enumerate(groups):
+            s = max(0.0, g[0]["s"] - c["pad_before"])
+            e = g[-1]["e"] + (c["tail"] if i == len(groups) - 1 else c["pad_after"])
+            e = min(total, e)
+            if segs and s <= segs[-1][1]:
+                segs[-1] = (segs[-1][0], e)
+            else:
+                segs.append((s, e))
+        segs = [(s, e) for s, e in segs if e - s >= 0.12]
+    # đổi thời gian từ sang dòng thời gian mới
+    out, offset = [], 0.0
+    bounds = []
+    for s, e in segs:
+        bounds.append((s, e, offset))
+        offset += e - s
+    for w in kept:
+        for s, e, off in bounds:
+            if s - 0.01 <= w["s"] <= e:
+                out.append({"w": w["w"], "s": off + w["s"] - s, "e": off + min(w["e"], e) - s})
+                break
+    removed = total - offset
+    log(f"Cắt {len(segs) - 1} chỗ lặng, bỏ {dropped} từ đệm, rút ngắn {removed:.1f}s "
+        f"({total:.1f}s → {offset:.1f}s)")
+    return segs, out, offset
+
+
+# ------------------------------------------------------- nhận diện số ----
+NUM = r"(\d+(?:[.,]\d+)?)"
+
+
+def _f(x):
+    return float(x.replace(",", "."))
+
+
+def _fmt(v):
+    return (f"{v:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def find_highlights(words):
+    """Tìm giá, diện tích, kích thước, số tầng, phòng ngủ, quận/phường trong lời nói."""
+    text, starts = "", []
+    for i, w in enumerate(words):
+        starts.append(len(text))
+        text += w["w"] + " "
+    low = text.lower()
+
+    def time_at(pos):
+        idx = 0
+        for i, st in enumerate(starts):
+            if st <= pos:
+                idx = i
+        return words[idx]["s"] if words else 0
+
+    found = []
+    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ)(?:\s*(rưỡi|\d{1,3}))?(?:\s*triệu)?", low):
+        v = _f(m.group(1))
+        extra = m.group(2)
+        if extra == "rưỡi":
+            v += 0.5
+        elif extra:
+            v += int(extra) / (10 ** len(extra))
+        found.append({"kind": "price", "t": time_at(m.start()), "text": f"{_fmt(v)} Ty", "value": v})
+    for m in re.finditer(NUM + r"\s*(?:x|nhân|\*|×)\s*" + NUM, low):
+        found.append({"kind": "dims", "t": time_at(m.start()),
+                      "text": f"{_fmt(_f(m.group(1)))} x {_fmt(_f(m.group(2)))}m"})
+    for m in re.finditer(NUM + r"\s*(?:m2|m²|mét vuông|mét 2)", low):
+        found.append({"kind": "area", "t": time_at(m.start()), "text": f"{_fmt(_f(m.group(1)))} m²"})
+    for m in re.finditer(r"(\d+)\s*(?:tầng|lầu)", low):
+        found.append({"kind": "floors", "t": time_at(m.start()), "text": f"{m.group(1)} Tầng",
+                      "value": int(m.group(1))})
+    for m in re.finditer(r"(\d+)\s*phòng ngủ", low):
+        found.append({"kind": "rooms", "t": time_at(m.start()), "text": f"{m.group(1)} Phòng ngủ"})
+    for m in re.finditer(r"(quận|phường|huyện)\s+(\d+|(?:[A-ZÀ-Ỹ][\wÀ-ỹ]*\s?){1,3})", text, re.I):
+        name = m.group(2).strip().rstrip(",.")
+        if not name:
+            continue
+        found.append({"kind": "district", "t": time_at(m.start()),
+                      "text": f"{m.group(1).capitalize()} {name}"})
+    found.sort(key=lambda x: x["t"])
+    return found
+
+
+# ------------------------------------------------------------- ASS ----
+def ass_color(hexc, alpha=0):
+    h = hexc.lstrip("#")
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def ass_time(t):
+    t = max(0.0, t)
+    h = int(t // 3600)
+    m = int(t % 3600 // 60)
+    s = t % 60
+    return f"{h}:{m:02d}:{s:05.2f}"
+
+
+def ass_escape(s):
+    return s.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def apply_replace(s, rep):
+    for a, b in (rep or {}).items():
+        s = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(a) + r"(?![\wÀ-ỹ])", b, s)
+    return s
+
+
+def fit_size(text, size, max_w=980):
+    est = len(text) * size * 0.5
+    return int(size * min(1.0, max_w / est)) if est > 0 else size
+
+
+def build_ass(words, duration, cfg, highlights, path):
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    sub, emp, tit = cfg["subtitles"], cfg["emphasis"], cfg["title"]
+    rep = cfg.get("replace", {})
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}",
+        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Sub,{sub['font']},{sub['size']},{ass_color(sub['color'])},&H000000FF,"
+        f"{ass_color(sub['outline'])},&H80000000,0,0,0,0,100,100,0,0,1,{sub['outline_width']},2,5,40,40,0,1",
+        f"Style: Emp,{emp['font']},{emp['size']},{ass_color(emp['color'])},&H000000FF,"
+        f"{ass_color(emp['outline'])},&H64000000,0,0,0,0,100,100,0,0,1,9,4,5,40,40,0,1",
+        f"Style: Title,{tit['font']},{tit['size']},{ass_color(tit['color'])},&H000000FF,"
+        f"&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,8,4,5,40,40,0,1",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    ev = lines.append
+    title_end = 0.0
+
+    # Tiêu đề mở đầu
+    tl = list(tit.get("lines") or [])
+    if tit.get("enabled") and tit.get("auto") and not tl:
+        loc = next((h["text"] for h in highlights if h["kind"] == "district"), "")
+        dims = next((h["text"] for h in highlights if h["kind"] == "dims"), "")
+        fl = next((h["text"] for h in highlights if h["kind"] == "floors"), "")
+        pr = next((h for h in highlights if h["kind"] == "price"), None)
+        t3 = " • ".join(x for x in [dims, fl, f"Nhỉnh {int(math.floor(pr['value']))} Ty" if pr else ""] if x)
+        tl = [x for x in [loc, tit.get("hook", ""), t3] if x]
+    if tit.get("enabled") and tl:
+        title_end = min(float(tit.get("duration", 5)), duration - 0.5)
+        ys = tit.get("y") or [460, 590, 715]
+        for i, txt in enumerate(tl[:3]):
+            txt = apply_replace(ass_escape(txt), rep)
+            y = ys[i] if i < len(ys) else ys[-1] + 125 * (i - len(ys) + 1)
+            size = fit_size(txt, tit["size"])
+            col = ass_color(tit["accent"]) if i == 1 else ass_color(tit["color"])
+            t0 = 0.05 + i * 0.35
+            ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+               f"{{\\an5\\pos({W // 2},{y})\\fs{size}\\c{col}\\fad(200,250)"
+               f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
+
+    # Chữ nhấn (giá, diện tích...)
+    if emp.get("enabled"):
+        last_end = title_end
+        for h in highlights:
+            if h["kind"] not in emp.get("kinds", []):
+                continue
+            t0 = max(h["t"], last_end + 0.1)
+            if t0 - h["t"] > 1.0 and h["kind"] != "price":
+                continue  # nói qua lâu rồi, bỏ để chữ khớp lời
+            if t0 > duration - 1.0:
+                break
+            t1 = min(duration - 0.2, t0 + float(emp["duration"]))
+            txt = apply_replace(ass_escape(h["text"]), rep)
+            size = fit_size(txt, emp["size"], 900)
+            ev(f"Dialogue: 2,{ass_time(t0)},{ass_time(t1)},Emp,,0,0,0,,"
+               f"{{\\an5\\pos({W // 2},{emp['y']})\\fs{size}\\fad(60,180)\\fscx40\\fscy40"
+               f"\\t(0,160,\\fscx118\\fscy118)\\t(160,280,\\fscx100\\fscy100)}}{txt}")
+            last_end = t1
+
+    # Phụ đề từng cụm, từ đang nói đổi màu
+    if sub.get("enabled") and words:
+        n = max(1, int(sub.get("words_per_line", 4)))
+        groups, cur = [], []
+        for w in words:
+            brk = cur and (len(cur) >= n or w["s"] - cur[-1]["e"] > 0.6 or re.search(r"[.,!?…]$", cur[-1]["w"]))
+            if brk:
+                groups.append(cur)
+                cur = []
+            cur.append(w)
+        if cur:
+            groups.append(cur)
+        hl = ass_color(sub["highlight"])
+        base = ass_color(sub["color"])
+        y = sub["y"]
+        for gi, g in enumerate(groups):
+            toks = []
+            for w in g:
+                t = re.sub(r"[.,!?…]+$", "", apply_replace(ass_escape(w["w"]), rep))
+                toks.append(t.upper() if sub.get("uppercase") else t)
+            g_end = groups[gi + 1][0]["s"] if gi + 1 < len(groups) else g[-1]["e"] + 0.5
+            g_end = min(g_end, g[-1]["e"] + 0.8)
+            line_txt = " ".join(toks)
+            size = fit_size(line_txt, sub["size"])
+            for wi, w in enumerate(g):
+                s = w["s"] if wi else g[0]["s"]
+                e = g[wi + 1]["s"] if wi + 1 < len(g) else g_end
+                if e <= s:
+                    continue
+                parts = []
+                for j, t in enumerate(toks):
+                    parts.append(f"{{\\c{hl}}}{t}{{\\c{base}}}" if j == wi else t)
+                pop = "\\fscx85\\fscy85\\t(0,90,\\fscx100\\fscy100)" if wi == 0 else ""
+                ev(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Sub,,0,0,0,,"
+                   f"{{\\an5\\pos({W // 2},{y})\\fs{size}{pop}}}" + " ".join(parts))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+# ------------------------------------------------------------- render ----
+def ffpath(p):
+    """Đường dẫn an toàn cho filtergraph."""
+    return p.replace("\\", "/").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,")
+
+
+# ------------------------------------------------- các bước (stage) ----
+def _ctx(workdir):
+    with open(os.path.join(workdir, "state.json"), encoding="utf-8") as f:
+        S = json.load(f)
+    cfg = S["cfg"]
+    o = cfg["output"]
+    return S, cfg, o, int(o["width"]), int(o["height"]), int(o["fps"]), os.path.join(workdir, "tmp")
+
+
+def _save(workdir, S):
+    with open(os.path.join(workdir, "state.json"), "w", encoding="utf-8") as f:
+        json.dump(S, f, ensure_ascii=False)
+
+
+def stage_download(drive_url, skill_cfgs, workdir, log):
+    cfg = combine_skills(skill_cfgs)
+    log("Skill đang dùng: " + cfg["name"])
+    src = os.path.join(workdir, "src")
+    os.makedirs(os.path.join(workdir, "tmp"), exist_ok=True)
+    files = download_drive(drive_url, src, log)
+    voice, vinfo, fillers = classify(files, log)
+    max_min = float(os.environ.get("MAX_VOICE_MINUTES", "15"))
+    if vinfo["duration"] > max_min * 60:
+        raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
+    _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers})
+
+
+def stage_transcribe(workdir, log):
+    S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
+    wav = os.path.join(tmp, "voice16k.wav")
+    run(["ffmpeg", "-y", "-v", "error", "-i", S["voice"], "-vn", "-ac", "1", "-ar", "16000", wav], log)
+    S["words"] = transcribe(wav, cfg, log)
+    _save(workdir, S)
+
+
+def stage_cut(workdir, log):
+    S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
+    voice, vinfo, words = S["voice"], S["vinfo"], S["words"]
+    total = vinfo["duration"]
+    segs, new_words, new_dur = plan_cuts(words, total, cfg, log)
+    is_video = bool(vinfo.get("video"))
+    voice_wav = os.path.join(tmp, "voice_cut.wav")
+    aroll = os.path.join(tmp, "aroll.mp4")
+    fc = []
+    for i, (s, e) in enumerate(segs):
+        d = e - s
+        fa = min(0.012, d / 4)
+        fc.append(f"[0:a]atrim={s:.3f}:{e:.3f},asetpts=PTS-STARTPTS,"
+                  f"afade=t=in:d={fa:.3f},afade=t=out:st={d - fa:.3f}:d={fa:.3f}[a{i}]")
+        if is_video:
+            fc.append(f"[0:v]trim={s:.3f}:{e:.3f},setpts=PTS-STARTPTS[v{i}]")
+    n = len(segs)
+    if is_video:
+        fc.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+        fc.append(fit_filter("vc", "vout", vinfo["video"], W, H, FPS))
+        fgf = os.path.join(tmp, "cut.txt")
+        with open(fgf, "w") as f:
+            f.write(";\n".join(fc))
+        run(["ffmpeg", "-y", "-v", "error", "-i", voice, "-filter_complex_script", fgf,
+             "-map", "[vout]", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
+             aroll, "-map", "[ac]", "-ar", "48000", "-ac", "2", voice_wav], log)
+    else:
+        fc.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[ac]")
+        fgf = os.path.join(tmp, "cut.txt")
+        with open(fgf, "w") as f:
+            f.write(";\n".join(fc))
+        run(["ffmpeg", "-y", "-v", "error", "-i", voice, "-filter_complex_script", fgf,
+             "-map", "[ac]", "-ar", "48000", "-ac", "2", voice_wav], log)
+    new_dur = probe(voice_wav)["duration"]
+    S.update(segs=segs, new_words=new_words, new_dur=new_dur, is_video=is_video,
+             voice_wav=voice_wav, aroll=aroll)
+    _save(workdir, S)
+
+
+def stage_broll(workdir, log):
+    S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
+    fillers, new_dur, is_video, aroll = S["fillers"], S["new_dur"], S["is_video"], S["aroll"]
+    bl = cfg["broll"]
+    overlays = []
+    if not is_video:
+        if not fillers:
+            raise RuntimeError("Voice gốc chỉ có âm thanh nhưng thư mục không có cảnh trám (video/ảnh).")
+        # Dựng nền hình bằng cảnh trám nối tiếp nhau
+        montage = os.path.join(tmp, "montage.mp4")
+        seq, t, k = [], 0.0, 0
+        Lfill = float(bl.get("fill_length", 3.5))
+        while t < new_dur + 0.5 and k < 400:
+            f, fi = fillers[k % len(fillers)]
+            rnd = k // len(fillers)
+            if fi["kind"] == "video":
+                L = min(max(Lfill, 2.0), fi["duration"]) if fi["duration"] > 0.5 else Lfill
+                off = (rnd * L) % max(0.01, fi["duration"] - L) if fi["duration"] > L else 0
+            else:
+                L, off = Lfill, 0
+            seq.append((f, fi, off, L))
+            t += L
+            k += 1
+        minp, mfc = [], []
+        for i, (f, fi, off, L) in enumerate(seq):
+            if fi["kind"] == "image":
+                minp += ["-loop", "1", "-t", f"{L:.2f}", "-i", f]
+                mfc.append(image_filter(f"{i}:v", f"m{i}", f, W, H, FPS, L))
+            else:
+                minp += ["-ss", f"{off:.2f}", "-t", f"{L:.2f}", "-i", f]
+                mfc.append(fit_filter(f"{i}:v", f"f{i}", fi["video"], W, H, FPS))
+                mfc.append(f"[f{i}]trim=duration={L:.2f},setpts=PTS-STARTPTS[m{i}]")
+        mfc.append("".join(f"[m{i}]" for i in range(len(seq))) + f"concat=n={len(seq)}:v=1:a=0[mv]")
+        mf = os.path.join(tmp, "montage.txt")
+        with open(mf, "w") as fh:
+            fh.write(";\n".join(mfc))
+        run(["ffmpeg", "-y", "-v", "error"] + minp + ["-filter_complex_script", mf, "-map", "[mv]",
+             "-t", f"{new_dur:.3f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", montage], log)
+        base = montage
+        log(f"Dựng nền từ {len(seq)} đoạn cảnh trám")
+    else:
+        base = aroll
+        if bl.get("enabled", True) and fillers:
+            t = float(bl.get("start", 3.0))
+            k = 0
+            while t + float(bl["length"]) < new_dur - 1.5 and k < 60:
+                f, fi = fillers[k % len(fillers)]
+                L = float(bl["length"]) if fi["kind"] == "video" else float(bl.get("image_length", 2.1))
+                if fi["kind"] == "video" and fi["duration"] < L:
+                    L = max(1.0, fi["duration"])
+                overlays.append((f, fi, t, L, (k // len(fillers)) * L))
+                t += float(bl["every"])
+                k += 1
+            log(f"Chèn {len(overlays)} cảnh trám vào video")
+    S.update(base=base, overlays=overlays)
+    _save(workdir, S)
+
+
+def stage_render(workdir, log, on_pct=lambda p: None):
+    S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
+    new_words, new_dur, base, voice_wav, overlays = (S["new_words"], S["new_dur"], S["base"],
+                                                     S["voice_wav"], S["overlays"])
+    highlights = find_highlights(new_words)
+    if highlights:
+        log("Chữ nhấn: " + ", ".join(h["text"] for h in highlights[:8]))
+    ass = os.path.join(tmp, "subs.ass")
+    build_ass(new_words, new_dur, cfg, highlights, ass)
+    out = os.path.join(workdir, "video_edit.mp4")
+    ins = ["-i", base, "-i", voice_wav]
+    fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
+    cur = "b0"
+    idx = 2
+    for j, (f, fi, t0, L, off) in enumerate(overlays):
+        if fi["kind"] == "image":
+            ins += ["-loop", "1", "-t", f"{L:.2f}", "-i", f]
+            fg.append(image_filter(f"{idx}:v", f"q{j}", f, W, H, FPS, L))
+            fg.append(f"[q{j}]setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
+        else:
+            off = off % max(0.01, fi["duration"] - L) if fi["duration"] > L else 0
+            ins += ["-ss", f"{off:.2f}", "-t", f"{L:.2f}", "-i", f]
+            fg.append(fit_filter(f"{idx}:v", f"p{j}", fi["video"], W, H, FPS))
+            fg.append(f"[p{j}]trim=duration={L:.2f},setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
+        fg.append(f"[{cur}][o{j}]overlay=enable='between(t,{t0:.3f},{t0 + L:.3f})':eof_action=pass[c{j}]")
+        cur = f"c{j}"
+        idx += 1
+    g = cfg["grade"]
+    grade = g.get("filter") or GRADES.get(g.get("preset", "natural"), GRADES["natural"])
+    fg.append(f"[{cur}]{grade},format=yuv420p[gr]")
+    cur = "gr"
+    lg = cfg["logo"]
+    if lg.get("file") and os.path.exists(lg["file"]):
+        ins += ["-loop", "1", "-i", lg["file"]]
+        op = float(lg.get("opacity", 0.4))
+        fg.append(f"[{idx}:v]scale={int(lg['width'])}:-1,format=rgba,colorchannelmixer=aa={op:.2f}[lg]")
+        fg.append(f"[{cur}][lg]overlay=(W-w)/2:{int(lg['y'])}-h/2:shortest=1[lgo]")
+        cur = "lgo"
+        idx += 1
+    allf = os.path.join(tmp, "fonts")
+    fonts_opt = f"fontsdir={ffpath(allf)}"
+    fade = float(cfg["ending"].get("fade", 0.3))
+    fg.append(f"[{cur}]subtitles=filename={ffpath(ass)}:{fonts_opt},"
+              f"fade=t=out:st={max(0, new_dur - fade):.3f}:d={fade:.3f}[vout]")
+    a = cfg["audio"]
+    af = []
+    if a.get("denoise", True):
+        af.append("highpass=f=70,afftdn=nr=10:nf=-45")
+    af.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=120")
+    if a.get("loudnorm", True):
+        af.append("loudnorm=I=-14:TP=-1.5:LRA=11")
+    af.append(f"afade=t=out:st={max(0, new_dur - fade):.3f}:d={fade:.3f}")
+    fg.append("[1:a]" + ",".join(af) + ",aresample=48000[voice]")
+    if a.get("music") and os.path.exists(a["music"]):
+        ins += ["-stream_loop", "-1", "-i", a["music"]]
+        fg.append(f"[{idx}:a]volume={float(a.get('music_db', -22))}dB,atrim=0:{new_dur:.3f},"
+                  f"afade=t=out:st={max(0, new_dur - 1.5):.3f}:d=1.5,aresample=48000[mus]")
+        fg.append("[voice][mus]amix=inputs=2:duration=first:normalize=0[aout]")
+        idx += 1
+    else:
+        fg.append("[voice]anull[aout]")
+    # các font trong skill ZIP: copy chung vào 1 thư mục để libass thấy
+    os.makedirs(allf, exist_ok=True)
+    for d in cfg["_fonts_dirs"]:
+        if os.path.isdir(d):
+            for fn in os.listdir(d):
+                if fn.lower().endswith((".ttf", ".otf")):
+                    shutil.copy(os.path.join(d, fn), os.path.join(allf, fn))
+    fgs = ";\n".join(fg)
+    fgfile = os.path.join(tmp, "render.txt")
+    with open(fgfile, "w") as fh:
+        fh.write(fgs)
+    cmd = ["ffmpeg", "-y", "-v", "error"] + ins + [
+        "-filter_complex_script", fgfile, "-map", "[vout]", "-map", "[aout]",
+        "-t", f"{new_dur:.3f}", "-r", str(FPS),
+        "-c:v", "libx264", "-preset", o.get("preset", "veryfast"), "-crf", str(o.get("crf", 20)),
+        "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+    run_ffmpeg_progress(cmd, new_dur, on_pct, log)
+    pi = probe(out)
+    v = pi["video"] or {}
+    log(f"Thành phẩm: {v.get('w')}x{v.get('h')}, {pi['duration']:.1f}s, "
+        f"{os.path.getsize(out) / 1e6:.1f} MB")
+    with open(os.path.join(workdir, "transcript.txt"), "w", encoding="utf-8") as f:
+        f.write(" ".join(w["w"] for w in new_words))
+    return out
+
+
+def edit_video(drive_url, skill_cfgs, workdir, step, log):
+    """Chạy trọn các bước trong 1 tiến trình. step(index, state, pct=None)."""
+    stages = [
+        lambda: stage_download(drive_url, skill_cfgs, workdir, log),
+        lambda: stage_transcribe(workdir, log),
+        lambda: stage_cut(workdir, log),
+        lambda: stage_broll(workdir, log),
+        lambda: stage_render(workdir, log, lambda p: step(4, "run", p)),
+    ]
+    for i, fn in enumerate(stages):
+        step(i, "run")
+        fn()
+        step(i, "done")
+    step(5, "run")
+    out = os.path.join(workdir, "video_edit.mp4")
+    shutil.rmtree(os.path.join(workdir, "tmp"), ignore_errors=True)
+    shutil.rmtree(os.path.join(workdir, "src"), ignore_errors=True)
+    step(5, "done")
+    return out

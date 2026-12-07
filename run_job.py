@@ -1,0 +1,91 @@
+"""Chạy 1 bước edit trên GitHub Actions: python run_job.py <download|transcribe|cut|broll|render>.
+
+Thông tin công việc lấy từ biến môi trường do workflow truyền vào:
+JOB_ID, DRIVE_URL, BUILTIN (JSON danh sách id skill có sẵn), SKILLS (JSON [{path, name}]).
+"""
+import json
+import os
+import shutil
+import sys
+import time
+
+import pipeline
+
+WORK = os.environ.get("WORK_DIR", os.path.join(os.getcwd(), "work"))
+T0 = time.time()
+
+
+def log(msg):
+    print(f"[{time.time() - T0:6.1f}s] {msg}", flush=True)
+
+
+def gh_error(msg):
+    """Hiện lỗi thành annotation để trang web đọc được."""
+    msg = str(msg).strip().replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::error title=Lỗi edit video::{msg[:3000]}", flush=True)
+
+
+def skill_cfgs():
+    cfgs = []
+    for bid in json.loads(os.environ.get("BUILTIN") or "[]"):
+        if bid in pipeline.BUILTIN_SKILLS:
+            cfgs.append(dict(pipeline.BUILTIN_SKILLS[bid]))
+    for i, s in enumerate(json.loads(os.environ.get("SKILLS") or "[]")):
+        path = os.path.normpath(s.get("path", ""))
+        if not path.startswith("skills/") or not path.endswith(".zip") or not os.path.exists(path):
+            log(f"Không thấy skill {s.get('name')} ({path}), bỏ qua")
+            continue
+        cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")
+        if note:
+            log(f"Skill '{s.get('name')}': {note}")
+        cfgs.append(cfg)
+    return cfgs
+
+
+def download_local(url, dest, log):
+    """Dùng để chạy thử: DRIVE_URL = repo:test/<thư mục> lấy tệp ngay trong repo."""
+    rel = os.path.normpath(url[len("repo:"):])
+    if not rel.startswith("test/"):
+        raise RuntimeError("Chỉ chạy thử được với thư mục test/")
+    shutil.copytree(rel, dest, dirs_exist_ok=True)
+    return [os.path.join(r, n) for r, _, ns in os.walk(dest) for n in ns]
+
+
+def main():
+    stage = sys.argv[1]
+    os.makedirs(WORK, exist_ok=True)
+    try:
+        if stage == "download":
+            url = os.environ.get("DRIVE_URL", "").strip()
+            if url.startswith("repo:"):
+                pipeline.download_drive = download_local
+            elif not url.startswith("https://drive.google.com/") and not url.startswith("https://docs.google.com/"):
+                raise RuntimeError("Link Google Drive không hợp lệ")
+            pipeline.stage_download(url, skill_cfgs(), WORK, log)
+        elif stage == "transcribe":
+            pipeline.stage_transcribe(WORK, log)
+        elif stage == "cut":
+            pipeline.stage_cut(WORK, log)
+        elif stage == "broll":
+            pipeline.stage_broll(WORK, log)
+        elif stage == "render":
+            last = [0]
+
+            def pct(p):
+                if p - last[0] >= 10:
+                    last[0] = p
+                    log(f"Xuất video {p:.0f}%")
+            out = pipeline.stage_render(WORK, log, pct)
+            job = os.environ.get("JOB_ID", "video")
+            shutil.move(out, os.path.join(WORK, f"{job}.mp4"))
+        else:
+            raise SystemExit("stage không hợp lệ")
+    except Exception as e:  # noqa
+        import traceback
+        traceback.print_exc()
+        gh_error(e)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

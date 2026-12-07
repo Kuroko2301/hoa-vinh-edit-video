@@ -1,0 +1,89 @@
+name: Edit video
+
+# Trang web gọi workflow này qua GitHub API (workflow_dispatch).
+run-name: ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Mã công việc (trang web tự tạo)"
+        required: true
+      drive_url:
+        description: "Link thư mục Google Drive"
+        required: true
+      builtin:
+        description: "Skill có sẵn (JSON)"
+        default: "[]"
+      skills:
+        description: "Skill ZIP trong thư mục skills/ (JSON)"
+        default: "[]"
+
+permissions:
+  contents: write
+
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      DRIVE_URL: ${{ inputs.drive_url }}
+      BUILTIN: ${{ inputs.builtin }}
+      SKILLS: ${{ inputs.skills }}
+      FONTS_DIR: ${{ github.workspace }}/fonts
+      KEEP_DAYS: "3"
+    steps:
+      - name: "Chuẩn bị: ẩn link Drive khỏi nhật ký"
+        run: echo "::add-mask::$DRIVE_URL"
+
+      - name: "Chuẩn bị: tải code"
+        uses: actions/checkout@v4
+
+      - name: "Chuẩn bị: Python"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: "Chuẩn bị: mô hình AI"
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-models-v1
+
+      - name: "Chuẩn bị: cài ffmpeg và thư viện"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+          pip install -q -r requirements.txt
+
+      - name: "1. Tải video từ Google Drive"
+        run: python run_job.py download
+
+      - name: "2. AI nghe lời nói (Whisper)"
+        run: python run_job.py transcribe
+
+      - name: "3. Cắt khoảng lặng và từ đệm"
+        run: python run_job.py cut
+
+      - name: "4. Ghép cảnh trám"
+        run: python run_job.py broll
+
+      - name: "5. Chỉnh màu, phụ đề, chữ nhấn và xuất"
+        run: python run_job.py render
+
+      - name: "6. Lưu video thành phẩm"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view videos >/dev/null 2>&1 || \
+            gh release create videos --title "Video đã edit" --notes "Video do Studio Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
+          gh release upload videos "work/${JOB_ID}.mp4" --clobber
+          # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
+          cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/videos" \
+            --jq ".assets[] | select(.created_at < \"$cutoff\") | .id" | while read -r id; do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" || true
+            done
+          echo "Xong: ${JOB_ID}.mp4"
