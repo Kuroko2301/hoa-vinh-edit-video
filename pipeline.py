@@ -532,7 +532,11 @@ def find_highlights(words):
     for m in re.finditer(r"(\d+)\s*phòng ngủ", low):
         found.append({"kind": "rooms", "t": time_at(m.start()), "text": f"{m.group(1)} Phòng ngủ"})
     for m in re.finditer(r"(quận|phường|huyện)\s+(\d+|(?:[A-ZÀ-Ỹ][\wÀ-ỹ]*\s?){1,3})", text, re.I):
-        name = m.group(2).strip().rstrip(",.")
+        stop = {"mọi", "và", "có", "nhà", "giá", "căn", "này", "thì", "là", "ở", "cách", "gần", "các", "anh", "chị", "em", "vinh", "hôm", "đây", "với"}
+        parts = m.group(2).strip().rstrip(",.").split()
+        while len(parts) > 1 and parts[-1].lower() in stop:
+            parts.pop()
+        name = " ".join(parts)
         if not name:
             continue
         found.append({"kind": "district", "t": time_at(m.start()),
