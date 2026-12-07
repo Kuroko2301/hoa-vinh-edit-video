@@ -401,8 +401,16 @@ function render(){
     el.querySelector('.x').onclick = async e=>{ e.stopPropagation();
       if(!confirm('Xoá skill “'+s.name+'”?')) return;
       if(s.builtin){ const h=LS.get('hidden',[]); h.push(s.id.slice(2)); LS.set('hidden',h); }
-      else await dbDel(s.id);
-      selected.delete(s.id); LS.set('selected',[...selected]); loadSkills(); };
+      else {
+        if(s.blob){ // xoá luôn bản đã tải lên kho Supabase
+          try{ const buf=await s.blob.arrayBuffer();
+            const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
+            await api('skill_delete',{hash,name:s.name});
+          }catch(err){ toast('Chưa xoá được skill trên kho: '+(err.message||err)); return; }
+        }
+        await dbDel(s.id);
+      }
+      selected.delete(s.id); LS.set('selected',[...selected]); loadSkills(); toast('Đã xoá skill “'+s.name+'” 🗑️'); };
     box.appendChild(el);
   }
   validate();

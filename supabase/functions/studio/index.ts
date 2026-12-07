@@ -122,6 +122,30 @@ Deno.serve(async (req) => {
         return json({ ok: true });
       }
 
+      case "skill_delete": {
+        // Xoá skill ZIP khỏi kho Supabase khi người dùng bấm ✕ trên web.
+        const hash = String(body.hash || "");
+        const name = String(body.name || "").trim().slice(0, 80);
+        const rows: any[] = [];
+        if (/^[0-9a-f]{16,64}$/.test(hash)) {
+          let q = admin.from("skill_files").select("hash").eq("hash", hash);
+          if (me.role !== "admin") q = q.eq("owner", me.id);
+          rows.push(...((await q).data || []));
+        }
+        if (name) {
+          const { data } = await admin.from("skill_files").select("hash")
+            .ilike("name", name.replace(/[%_\\]/g, "\\$&")).eq("owner", me.id);
+          rows.push(...(data || []));
+        }
+        const drop = [...new Set(rows.map((x: any) => x.hash))];
+        if (drop.length) {
+          const rm = await admin.storage.from("skills").remove(drop.map((h) => `${h}.zip`));
+          if (rm.error) throw new HttpError(500, "Không xoá được tệp skill: " + rm.error.message);
+          await admin.from("skill_files").delete().in("hash", drop);
+        }
+        return json({ ok: true, removed: drop.length });
+      }
+
       case "skill_upload": {
         const hash = String(body.hash || "");
         if (!/^[0-9a-f]{16,64}$/.test(hash)) throw new HttpError(400, "Mã skill không hợp lệ.");
