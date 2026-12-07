@@ -221,6 +221,7 @@ def cfg_from_house(root, house_path, display_name, log=None):
     no_caps = any(float(a) <= 0.01 and float(b) >= 90 for a, b in off)
     cfg["subtitles"] = {"enabled": not no_caps}
     cfg["emphasis"] = {"enabled": bool(h.get("emph"))}
+    cfg["broll"] = {"enabled": bool(h.get("broll"))}
     titles = h.get("titles") or []
     if titles or h.get("spec"):
         ys = [int(t[3]) for t in titles if len(t) > 3] or [460, 590, 715]
