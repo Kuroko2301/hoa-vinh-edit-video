@@ -48,6 +48,7 @@ DEFAULTS = {
     },
     "title": {
         "enabled": False, "auto": False, "lines": [], "hook": "", "duration": 5.0,
+        "until_form": False, "exact_price": False,
         "font": "Be Vietnam Pro Black", "size": 92, "color": "#FFFFFF", "accent": "#FFE000",
         "y": [460, 590, 715],
     },
@@ -110,8 +111,9 @@ def deep_merge(base, extra):
     return out
 
 
-def safe_extract_zip(zip_path, dest, max_total=200 * 1024 * 1024):
-    """Giải nén an toàn: chỉ lấy tệp tài nguyên, không cho thoát khỏi thư mục."""
+def safe_extract_zip(zip_path, dest, max_total=400 * 1024 * 1024):
+    """Giải nén TOÀN BỘ skill ZIP, giữ nguyên cây thư mục (chỉ chặn đường dẫn nguy hiểm)."""
+    dest = os.path.abspath(dest)
     os.makedirs(dest, exist_ok=True)
     total = 0
     found = []
@@ -119,40 +121,160 @@ def safe_extract_zip(zip_path, dest, max_total=200 * 1024 * 1024):
         for info in z.infolist():
             if info.is_dir():
                 continue
-            name = info.filename.replace("\\", "/")
+            name = info.filename.replace("\\", "/").lstrip("/")
             if "__MACOSX" in name or os.path.basename(name).startswith("."):
                 continue
-            ext = os.path.splitext(name)[1].lower()
-            if ext not in ASSET_EXT:
+            if os.path.isabs(name) or ".." in name.split("/"):
                 continue
             total += info.file_size
             if total > max_total:
-                raise ValueError("Skill ZIP quá lớn (tối đa 200MB)")
-            target = os.path.normpath(os.path.join(dest, os.path.basename(name)))
-            if not target.startswith(os.path.abspath(dest)):
+                raise ValueError("Skill ZIP quá lớn (tối đa 400MB)")
+            target = os.path.normpath(os.path.join(dest, name))
+            if not (target + os.sep).startswith(dest + os.sep):
                 continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
             with z.open(info) as src, open(target, "wb") as dst:
                 shutil.copyfileobj(src, dst)
             found.append(target)
+    # ZIP thường bọc thêm 1 thư mục gốc -> bỏ lớp bọc cho dễ tìm tệp
+    tops = [x for x in os.listdir(dest) if not x.startswith(".")]
+    if len(tops) == 1 and os.path.isdir(os.path.join(dest, tops[0])):
+        inner = os.path.join(dest, tops[0])
+        for x in os.listdir(inner):
+            shutil.move(os.path.join(inner, x), os.path.join(dest, x))
+        os.rmdir(inner)
+        found = [os.path.join(dest, os.path.relpath(f, inner)) if f.startswith(inner + os.sep) else f
+                 for f in found]
     return found
 
 
-def load_skill_zip(zip_path, dest, display_name):
-    """Đọc skill.json trong ZIP. Đường dẫn file (logo, nhạc, font) đổi thành đường dẫn thật."""
+def find_in_skill(root, *names):
+    """Tìm tệp theo tên (hoặc đuôi tên) ở bất kỳ đâu trong skill đã giải nén."""
+    hits = []
+    for r, ds, fs in os.walk(root):
+        ds[:] = [d for d in ds if not d.startswith(".")]
+        for fn in fs:
+            for n in names:
+                if fn == n or fn.lower() == n.lower() or r.replace("\\", "/").endswith("/" + n.rstrip("/")):
+                    hits.append(os.path.join(r, fn))
+    hits.sort(key=lambda x: (x.count(os.sep), len(x)))
+    return hits
+
+
+def skill_font_dirs(root):
+    """Mọi thư mục trong skill có chứa font .ttf/.otf."""
+    out = []
+    for r, ds, fs in os.walk(root):
+        ds[:] = [d for d in ds if not d.startswith(".")]
+        if any(f.lower().endswith((".ttf", ".otf")) for f in fs):
+            out.append(r)
+    return out
+
+
+STRONG_POINTS = [
+    ("mặt tiền kinh doanh", "MẶT TIỀN KINH DOANH"), ("mặt tiền", "NHÀ MẶT TIỀN"),
+    ("lô đất", "LÔ ĐẤT ĐẸP"), ("đất nền", "ĐẤT NỀN"),
+    ("hẻm xe hơi", "HẺM XE HƠI"), ("ô tô tránh", "HẺM Ô TÔ TRÁNH"),
+    ("xe hơi ngủ trong nhà", "XE HƠI NGỦ TRONG NHÀ"),
+    ("nở hậu", "NHÀ NỞ HẬU"), ("hướng", ""), ("dòng tiền", "NHÀ DÒNG TIỀN"),
+    ("cho thuê", "NHÀ CHO THUÊ"), ("khu dân cư", "KHU DÂN CƯ HIỆN HỮU"),
+]
+
+
+def strong_point(words):
+    """Điểm mạnh nhất của căn, lấy từ lời người review (dòng tiêu đề giữa)."""
+    low = " ".join(w["w"] for w in words).lower()
+    for key, label in STRONG_POINTS:
+        if label and key in low:
+            return label
+    return ""
+
+
+def prefer_sample(root, houses):
+    """SKILL.md hay ghi thư mục nào là "MẪU CHUẨN" -> ưu tiên house.json của thư mục đó."""
+    mds = [m for m in find_in_skill(root, "SKILL.md") if os.path.basename(m).lower() == "skill.md"]
+    for md in mds:
+        try:
+            with open(md, encoding="utf-8") as f:
+                txt = f.read()
+        except Exception:  # noqa: BLE001
+            continue
+        for m in re.finditer(r"`?([\w.\-]+)/`?[^\n]{0,40}M\u1eaaU CHU\u1ea8N", txt, re.IGNORECASE):
+            folder = m.group(1)
+            hit = [h for h in houses if os.path.basename(os.path.dirname(h)) == folder]
+            if hit:
+                return hit + [h for h in houses if h not in hit]
+    return houses
+
+
+def cfg_from_house(root, house_path, display_name, log=None):
+    """Skill đóng gói kiểu bộ công cụ EVA (vv/vv.py + house.json mẫu):
+    đọc house.json mẫu để biết PHONG CÁCH edit, rồi dịch sang cài đặt của máy edit web."""
+    with open(house_path, encoding="utf-8") as f:
+        h = json.load(f)
+    cfg = {"name": display_name, "output": {"fps": 60, "crf": 19}}
+    if isinstance(h.get("grade"), str) and h["grade"].strip():
+        cfg["grade"] = {"preset": "", "filter": h["grade"].strip()}
+    else:
+        cfg["grade"] = {"preset": "mat_sang"}
+    off = h.get("caps_off") or []
+    no_caps = any(float(a) <= 0.01 and float(b) >= 90 for a, b in off)
+    cfg["subtitles"] = {"enabled": not no_caps}
+    cfg["emphasis"] = {"enabled": bool(h.get("emph"))}
+    titles = h.get("titles") or []
+    if titles or h.get("spec"):
+        ys = [int(t[3]) for t in titles if len(t) > 3] or [460, 590, 715]
+        cfg["title"] = {"enabled": True, "auto": True, "y": ys,
+                        "until_form": bool(h.get("title_end")), "exact_price": True, "hook": ""}
+    cfg["form"] = {"enabled": True}
+    frame = find_in_skill(root, "khung-form-tach-nen.png")
+    if frame:
+        cfg["form"]["frame"] = frame[0]
+    wm = h.get("watermark") or {}
+    if wm.get("file"):
+        lg = find_in_skill(root, os.path.basename(wm["file"]))
+        if lg:
+            cfg["logo"] = {"file": lg[0], "width": int(wm.get("w", 420)),
+                           "opacity": float(wm.get("opacity", 0.4)), "y": 1600}
+    if h.get("tail"):
+        cfg["cut"] = {"tail": float(h["tail"])}
+    cfg["audio"] = {"music": ""}
+    if log:
+        log(f"Skill kiểu EVA: học phong cách từ {os.path.relpath(house_path, root)} "
+            f"({'không phụ đề' if no_caps else 'có phụ đề'}, "
+            f"{'không chữ nhấn' if not cfg['emphasis']['enabled'] else 'có chữ nhấn'}, "
+            f"{'tiêu đề xuyên suốt' if cfg.get('title', {}).get('until_form') else 'tiêu đề mở đầu'})")
+    return cfg
+
+
+def load_skill_zip(zip_path, dest, display_name, log=None):
+    """Đọc skill trong ZIP: ưu tiên skill.json; không có thì học phong cách từ house.json
+    của bộ công cụ EVA. Mọi tệp trong ZIP đều được giữ (font, logo, khung form, nhạc...)."""
+    dest = os.path.abspath(dest)
     safe_extract_zip(zip_path, dest)
-    cfg = {}
-    sj = os.path.join(dest, "skill.json")
-    if os.path.exists(sj):
-        with open(sj, encoding="utf-8") as f:
+    cfg, note = {}, ""
+    sjs = find_in_skill(dest, "skill.json")
+    if sjs:
+        with open(sjs[0], encoding="utf-8") as f:
             cfg = json.load(f)
-    note = "" if cfg else "không có skill.json, dùng cài đặt mặc định"
+    else:
+        houses = [h for h in find_in_skill(dest, "house.json") if os.path.basename(h) == "house.json"]
+        houses = prefer_sample(dest, houses)
+        if houses:
+            try:
+                cfg = cfg_from_house(dest, houses[0], display_name, log)
+            except Exception as e:  # noqa: BLE001
+                note = f"không đọc được house.json ({e}), dùng cài đặt mặc định"
+        else:
+            note = "không có skill.json, dùng cài đặt mặc định"
     cfg.setdefault("name", display_name)
-    for sect, key in (("logo", "file"), ("audio", "music")):
+    for sect, key in (("logo", "file"), ("audio", "music"), ("form", "frame")):
         val = (cfg.get(sect) or {}).get(key)
-        if val:
-            p = os.path.join(dest, os.path.basename(val))
-            cfg[sect][key] = p if os.path.exists(p) else ""
+        if val and not os.path.exists(val):
+            hits = find_in_skill(dest, os.path.basename(val))
+            cfg[sect][key] = hits[0] if hits else ""
     cfg["_fonts_dir"] = dest
+    cfg["_fonts_dirs_extra"] = skill_font_dirs(dest)
     return cfg, note
 
 
@@ -163,6 +285,7 @@ def combine_skills(skill_cfgs):
     for s in skill_cfgs:
         if s.get("_fonts_dir"):
             fonts.append(s["_fonts_dir"])
+        fonts.extend(s.get("_fonts_dirs_extra") or [])
         names.append(s.get("name", "?"))
         cfg = deep_merge(cfg, {k: v for k, v in s.items() if not k.startswith("_")})
     cfg["name"] = " + ".join(names) if names else DEFAULTS["name"]
@@ -503,7 +626,8 @@ def _f(x):
 
 
 def _fmt(v):
-    return (f"{v:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+    # Di viết số kiểu "12.5 Ty", "4.2x21m" (dấu chấm) trong các video đã duyệt
+    return f"{v:.1f}".rstrip("0").rstrip(".")
 
 
 def find_highlights(words):
@@ -532,7 +656,7 @@ def find_highlights(words):
         found.append({"kind": "price", "t": time_at(m.start()), "text": f"{_fmt(v)} Ty", "value": v})
     for m in re.finditer(NUM + r"\s*(?:x|nhân|\*|×)\s*" + NUM, low):
         found.append({"kind": "dims", "t": time_at(m.start()),
-                      "text": f"{_fmt(_f(m.group(1)))} x {_fmt(_f(m.group(2)))}m"})
+                      "text": f"{_fmt(_f(m.group(1)))}x{_fmt(_f(m.group(2)))}m"})
     for m in re.finditer(NUM + r"\s*(?:m2|m²|mét vuông|mét 2)", low):
         found.append({"kind": "area", "t": time_at(m.start()), "text": f"{_fmt(_f(m.group(1)))} m²"})
     for m in re.finditer(r"(\d+)\s*(?:tầng|lầu)", low):
@@ -724,13 +848,26 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None):
     tl = list(tit.get("lines") or [])
     if tit.get("enabled") and tit.get("auto") and not tl:
         loc = next((h["text"] for h in highlights if h["kind"] == "district"), "")
+        if tit.get("until_form"):
+            # Kiểu Di duyệt: "📍 TÊN ĐƯỜNG • QUẬN" (bỏ chữ Đường/Quận, viết hoa)
+            st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
+            bare = [re.sub(r"^(Đường|Phố|Quận|Huyện|Phường)\s+", "", x).upper() for x in (st, loc) if x]
+            if bare:
+                loc = "📍 " + " • ".join(bare)
         dims = next((h["text"] for h in highlights if h["kind"] == "dims"), "")
         fl = next((h["text"] for h in highlights if h["kind"] == "floors"), "")
         pr = next((h for h in highlights if h["kind"] == "price"), None)
-        t3 = " • ".join(x for x in [dims, fl, f"Nhỉnh {int(math.floor(pr['value']))} Ty" if pr else ""] if x)
-        tl = [x for x in [loc, tit.get("hook", ""), t3] if x]
+        price = ""
+        if pr:
+            price = f"{_fmt(pr['value'])} Ty" if tit.get("exact_price") else f"Nhỉnh {int(math.floor(pr['value']))} Ty"
+        t3 = " • ".join(x for x in [dims, fl, price] if x)
+        hook = tit.get("hook", "") or (strong_point(words) if tit.get("until_form") else "")
+        tl = [x for x in [loc, hook, t3] if x]
     if tit.get("enabled") and tl:
         title_end = min(float(tit.get("duration", 5)), duration - 0.5)
+        if tit.get("until_form"):
+            # Kiểu "Video siêu ngắn": 3 dòng tiêu đề hiện xuyên suốt tới lúc form hiện ra
+            title_end = (form_t if form_t else duration) - 0.05
         ys = tit.get("y") or [460, 590, 715]
         for i, txt in enumerate(tl[:3]):
             txt = apply_replace(ass_escape(txt), rep)

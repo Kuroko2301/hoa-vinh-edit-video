@@ -92,7 +92,7 @@ def skill_cfgs():
                     else download_skill(s["url"], i, s.get("name"), s.get("hash")))
             if not path:
                 continue
-            cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")
+            cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill", log)
             if note:
                 log(f"Skill '{s.get('name')}': {note}")
             cfgs.append(cfg)
@@ -101,7 +101,7 @@ def skill_cfgs():
         if not path.startswith("skills/") or not path.endswith(".zip") or not os.path.exists(path):
             log(f"Không thấy skill {s.get('name')} ({path}), bỏ qua")
             continue
-        cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")
+        cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill", log)
         if note:
             log(f"Skill '{s.get('name')}': {note}")
         cfgs.append(cfg)
