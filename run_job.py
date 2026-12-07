@@ -25,15 +25,26 @@ def gh_error(msg):
     print(f"::error title=Lỗi edit video::{msg[:3000]}", flush=True)
 
 
-def download_skill(url, i, name):
-    """Tải skill ZIP từ kho Supabase (link tạm có hạn)."""
+SKILL_CACHE = os.path.expanduser("~/.cache/hv-skills")
+
+
+def download_skill(url, i, name, hash_=None):
+    """Tải skill ZIP từ kho Supabase (link tạm có hạn). Có bộ nhớ đệm theo mã skill
+    để mỗi phiên bản skill chỉ tải từ Supabase 1 lần (tiết kiệm lưu lượng miễn phí)."""
+    import re
     import urllib.parse
     import urllib.request
     host = urllib.parse.urlparse(url).hostname or ""
     if not host.endswith(".supabase.co"):
         log(f"Link skill {name} không hợp lệ, bỏ qua")
         return None
-    dest = os.path.join(WORK, "skills_dl", f"{i}.zip")
+    cached = None
+    if hash_ and re.fullmatch(r"[0-9a-f]{16,64}", hash_):
+        cached = os.path.join(SKILL_CACHE, f"{hash_}.zip")
+        if os.path.exists(cached) and os.path.getsize(cached) > 0:
+            log(f"Skill {name}: dùng bản đã lưu sẵn")
+            return cached
+    dest = cached or os.path.join(WORK, "skills_dl", f"{i}.zip")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
         with urllib.request.urlopen(url, timeout=300) as r, open(dest, "wb") as f:
@@ -42,6 +53,9 @@ def download_skill(url, i, name):
         log(f"Không tải được skill {name}: {e}")
         return None
     log(f"Đã tải skill {name} ({os.path.getsize(dest) / 1e6:.1f} MB)")
+    if cached:  # đánh dấu để workflow lưu bộ nhớ đệm mới
+        os.makedirs(WORK, exist_ok=True)
+        open(os.path.join(WORK, "skills_new"), "w").close()
     return dest
 
 
@@ -52,7 +66,7 @@ def skill_cfgs():
             cfgs.append(dict(pipeline.BUILTIN_SKILLS[bid]))
     for i, s in enumerate(json.loads(os.environ.get("SKILLS") or "[]")):
         if s.get("url"):
-            path = download_skill(s["url"], i, s.get("name"))
+            path = download_skill(s["url"], i, s.get("name"), s.get("hash"))
             if not path:
                 continue
             cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")

@@ -38,3 +38,14 @@ alter table public.profiles add column if not exists approved boolean not null d
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('skills', 'skills', false, 52428800, array['application/zip','application/x-zip-compressed','application/octet-stream'])
 on conflict (id) do nothing;
+-- Danh sách skill trong kho (07/12): trùng tên thì bản mới thay bản cũ; bỏ skill lâu không dùng
+create table public.skill_files (
+  hash text primary key,
+  name text not null,
+  owner uuid references public.profiles(id) on delete set null,
+  size bigint,
+  created_at timestamptz not null default now(),
+  last_used timestamptz not null default now()
+);
+create index skill_files_name on public.skill_files(lower(name));
+alter table public.skill_files enable row level security;

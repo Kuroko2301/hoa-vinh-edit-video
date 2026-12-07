@@ -60,8 +60,22 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
           pip install -q -r requirements.txt
 
+      - name: "Chuẩn bị: skill đã lưu"
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/hv-skills
+          key: hv-skills-${{ github.run_id }}
+          restore-keys: hv-skills-
+
       - name: "1. Tải video từ Google Drive"
         run: python run_job.py download
+
+      - name: "Lưu skill mới vào bộ nhớ đệm"
+        if: hashFiles('work/skills_new') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/hv-skills
+          key: hv-skills-${{ github.run_id }}
 
       - name: "2. AI nghe lời nói (Whisper)"
         run: python run_job.py transcribe

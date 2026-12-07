@@ -124,18 +124,32 @@ Deno.serve(async (req) => {
         if (!/^[0-9a-f]{16,64}$/.test(hash)) throw new HttpError(400, "Mã skill không hợp lệ.");
         if (Number(body.size) > 50 * 1024 * 1024) throw new HttpError(400, "Skill quá 50MB.");
         const path = `${hash}.zip`;
+        const name = String(body.name || "Skill").trim().slice(0, 80) || "Skill";
+        // Skill trùng tên: bản mới thay bản cũ (xoá tệp cũ khỏi kho).
+        const { data: same } = await admin.from("skill_files").select("hash")
+          .ilike("name", name.replace(/[%_\\]/g, "\\$&")).eq("owner", me.id).neq("hash", hash);
+        // Dọn skill không ai dùng hơn 60 ngày cho kho luôn gọn.
+        const old = new Date(Date.now() - 60 * 86400e3).toISOString();
+        const { data: stale } = await admin.from("skill_files").select("hash").lt("last_used", old).neq("hash", hash);
+        const drop = [...new Set([...(same || []), ...(stale || [])].map((x: any) => x.hash))];
+        if (drop.length) {
+          await admin.storage.from("skills").remove(drop.map((h) => `${h}.zip`));
+          await admin.from("skill_files").delete().in("hash", drop);
+        }
+        await admin.from("skill_files").upsert({ hash, name, owner: me.id, size: Number(body.size) || null,
+          last_used: new Date().toISOString() });
         const ls = await admin.storage.from("skills").list("", { search: hash, limit: 5 });
-        if ((ls.data || []).some((f: any) => f.name === path)) return json({ exists: true, path });
+        if ((ls.data || []).some((f: any) => f.name === path)) return json({ exists: true, path, replaced: drop.length });
         const up = await admin.storage.from("skills").createSignedUploadUrl(path, { upsert: true });
         if (up.error || !up.data) throw new HttpError(500, "Không tạo được chỗ tải skill: " + (up.error?.message || ""));
-        return json({ exists: false, path, token: up.data.token });
+        return json({ exists: false, path, token: up.data.token, replaced: drop.length });
       }
 
       case "dispatch": {
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
         const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
-        const zips: { path?: string; url?: string; name: string }[] = [];
+        const zips: { path?: string; url?: string; hash?: string; name: string }[] = [];
         for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
           if (s.hash) {
             // Skill lớn: đã tải thẳng lên kho Supabase, đưa máy edit link tải tạm (2 giờ).
@@ -143,7 +157,8 @@ Deno.serve(async (req) => {
             if (!/^[0-9a-f]{16,64}$/.test(hash)) throw new HttpError(400, "Mã skill không hợp lệ.");
             const sg = await admin.storage.from("skills").createSignedUrl(`${hash}.zip`, 7200);
             if (sg.error || !sg.data?.signedUrl) throw new HttpError(400, `Skill "${s.name}" chưa tải lên xong, bạn bấm lại nha.`);
-            zips.push({ url: sg.data.signedUrl, name: String(s.name || "Skill").slice(0, 80) });
+            await admin.from("skill_files").update({ last_used: new Date().toISOString() }).eq("hash", hash);
+            zips.push({ url: sg.data.signedUrl, hash, name: String(s.name || "Skill").slice(0, 80) });
             continue;
           }
           const b64 = String(s.b64 || "");

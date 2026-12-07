@@ -389,7 +389,7 @@ function render(){
 $('#addbtn').onclick = ()=>$('#zip').click();
 $('#zip').onchange = async e=>{
   const files = [...e.target.files]; e.target.value='';
-  let added = 0, bad = [];
+  let added = 0, replaced = 0, bad = [];
   for(const f of files){
     try{
       if(f.size > 50*1024*1024){ bad.push((f.name||'tệp')+' (quá 50MB)'); continue; }
@@ -398,13 +398,19 @@ $('#zip').onchange = async e=>{
       if(!(h[0]===0x50 && h[1]===0x4B)){ bad.push((f.name||'tệp')+' (không phải ZIP)'); continue; }
       const id = 'z:'+Date.now()+Math.random().toString(36).slice(2,6);
       const name = (f.name||'Skill mới').replace(/\.zip$/i,'').replace(/[_]+/g,' ').trim() || 'Skill mới';
+      // Trùng tên skill cũ: bản mới thay bản cũ, giữ ⭐ mặc định nếu bản cũ đang là mặc định.
+      for(const old of (await dbAll()).filter(x=>x.name.trim().toLowerCase()===name.toLowerCase())){
+        await dbDel(old.id); selected.delete(old.id);
+        if(LS.get('default',null)===old.id) LS.set('default', id);
+        replaced++;
+      }
       await dbPut({id, name, blob: new Blob([buf], {type:'application/zip'})});
       selected.add(id); added++;
     }catch(err){ bad.push((f.name||'tệp')+' ('+(err.message||'lỗi')+')'); }
   }
   LS.set('selected',[...selected]);
   await loadSkills();
-  if(added && !bad.length) toast(added>1 ? 'Đã thêm '+added+' skill ✨' : 'Đã thêm skill ✨');
+  if(added && !bad.length) toast(replaced ? 'Đã cập nhật skill bản mới ✨' : added>1 ? 'Đã thêm '+added+' skill ✨' : 'Đã thêm skill ✨');
   else if(added) toast('Đã thêm '+added+' skill. Bỏ qua: '+bad.join(', '));
   else toast('Chưa thêm được: '+bad.join(', '));
   $('#chips').lastElementChild?.scrollIntoView({behavior:'smooth', block:'center'});
@@ -427,7 +433,7 @@ function b64(buf){ let s=''; const a=new Uint8Array(buf); for(let i=0;i<a.length
 async function uploadSkill(s){
   const buf = await s.blob.arrayBuffer();
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
-  const r = await api('skill_upload', {hash, size: buf.byteLength});
+  const r = await api('skill_upload', {hash, size: buf.byteLength, name: s.name});
   if(!r.exists){
     $('#gohint').textContent = 'Đang tải skill “'+s.name+'” lên ('+(buf.byteLength/1048576).toFixed(1)+' MB)...';
     const { error } = await sb.storage.from('skills').uploadToSignedUrl(r.path, r.token, new Blob([buf],{type:'application/zip'}), {contentType:'application/zip', upsert:true});
