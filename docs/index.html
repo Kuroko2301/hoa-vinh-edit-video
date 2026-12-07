@@ -309,7 +309,9 @@ $('#go').onclick = async ()=>{
     let runId = null;
     if(r.status===200){ const j = await r.json().catch(()=>({})); runId = j.workflow_run_id || j.id || null; }
     LS.set('job', {id: job, run: runId, skills: chosen.map(s=>s.name), t: Date.now()});
-    LS.set('job_status','running'); validate();
+    LS.set('job_status','running');
+    $('#link').value = ''; LS.set('link', ''); // gửi xong thì xoá link cho lần sau
+    validate();
     $('#status').innerHTML = '<p class="empty">⏳ Đã gửi! Đang chờ máy GitHub nhận việc...</p>';
     startPoll();
     $('#status').scrollIntoView({behavior:'smooth',block:'start'});
