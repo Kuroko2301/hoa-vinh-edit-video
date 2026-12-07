@@ -32,3 +32,5 @@ alter table public.app_settings enable row level security;
 create policy "own profile" on public.profiles for select to authenticated using (id = (select auth.uid()));
 create policy "own jobs" on public.jobs for select to authenticated using (user_id = (select auth.uid()));
 -- app_settings: không có policy, chỉ máy chủ (service role) đọc được.
+-- Admin duyệt người mới đăng ký (07/12)
+alter table public.profiles add column if not exists approved boolean not null default true;

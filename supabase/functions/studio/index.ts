@@ -77,11 +77,12 @@ Deno.serve(async (req) => {
       const email = (u.user.email || "").toLowerCase();
       if (!email.endsWith("@gmail.com")) throw new HttpError(403, "Chỉ đăng ký được bằng Gmail (@gmail.com).");
       const name = String(u.user.user_metadata?.display_name || "").trim().slice(0, 60) || null;
-      const ins = await admin.from("profiles").upsert({ id: u.user.id, email, role: "user", active: true, display_name: name })
+      const ins = await admin.from("profiles").upsert({ id: u.user.id, email, role: "user", active: true, approved: false, display_name: name })
         .select("*").single();
       if (ins.error) throw new HttpError(500, ins.error.message);
       me = ins.data;
     }
+    if (!me.approved) throw new HttpError(403, "Đăng ký thành công! Tài khoản đang chờ Admin duyệt, bạn quay lại đăng nhập sau nha.");
     if (!me.active) throw new HttpError(403, "Tài khoản đã bị khoá. Liên hệ Admin nha.");
     const isAdmin = me.role === "admin";
     const body = await req.json().catch(() => ({}));
@@ -201,12 +202,26 @@ Deno.serve(async (req) => {
       case "admin_users": {
         needAdmin();
         const { data: users } = await admin.from("profiles")
-          .select("id,email,display_name,role,active,created_at,device_name,last_login,session_id").order("created_at");
+          .select("id,email,display_name,role,active,approved,created_at,device_name,last_login,session_id").order("created_at");
         const { data: js } = await admin.from("jobs").select("user_id");
         const count: Record<string, number> = {};
         (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
         return json({ users: (users || []).map(({ session_id, ...x }: any) =>
           ({ ...x, logged_in: !!session_id, jobs: count[x.id] || 0 })) });
+      }
+      case "admin_approve": {
+        needAdmin();
+        const id = String(body.id);
+        if (body.approve === false) {
+          const { data: p } = await admin.from("profiles").select("approved").eq("id", id).maybeSingle();
+          if (!p || p.approved) throw new HttpError(400, "Chỉ từ chối được người đang chờ duyệt.");
+          const { error } = await admin.auth.admin.deleteUser(id);
+          if (error) throw new HttpError(500, error.message);
+        } else {
+          const { error } = await admin.from("profiles").update({ approved: true }).eq("id", id);
+          if (error) throw new HttpError(500, error.message);
+        }
+        return json({ ok: true });
       }
       case "admin_reset": {
         needAdmin();

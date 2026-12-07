@@ -119,6 +119,7 @@
   .users .sub{color:var(--muted);font-size:13px}
   .users .acts{display:flex;gap:8px;flex-wrap:wrap}
   .users .acts button,.users select{background:#2a1f1c;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:8px 10px;font-size:14px}
+  .users li.pending{background:rgba(232,193,90,.07);border-radius:12px;padding:12px 10px}
   .users .off .em{color:var(--muted);text-decoration:line-through}
   .addrow{display:flex;gap:8px;margin-top:10px}
   .addrow select{background:#151012;border:1.5px solid var(--line);color:var(--text);border-radius:14px;padding:0 10px;font-size:16px}
@@ -237,7 +238,7 @@ async function api(action, payload={}){
     headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+session.access_token},
     body: JSON.stringify({action, ...payload})});
   const j = await r.json().catch(()=>({error:'Máy chủ không phản hồi ('+r.status+')'}));
-  if(r.status===401 || r.status===409 || r.status===403 && /khoá|cấp quyền/.test(j.error||'')){
+  if(r.status===401 || r.status===409 || r.status===403 && /khoá|cấp quyền|duyệt/.test(j.error||'')){
     await sb.auth.signOut({scope:'local'}); showLogin(j.error); throw new Error(j.error); }
   if(!r.ok) throw new Error(j.error || ('Lỗi '+r.status));
   return j;
@@ -248,7 +249,7 @@ function showLogin(msg){
   stopPoll(); me = null;
   $('#app').hidden = true; $('#login').hidden = false;
   $('#step-email').hidden = false; $('#step-code').hidden = true;
-  $('#email').value = LS.get('email','');
+  $('#email').value = ''; $('#regname').value = '';
   $('#loginerr').textContent = msg || '';
 }
 let signup = false;
@@ -257,7 +258,7 @@ function setTab(up){
   $('#tab-in').classList.toggle('on', !up); $('#tab-up').classList.toggle('on', up);
   $('#regname').hidden = !up;
   $('#sendcode').textContent = up ? 'Gửi mã đăng ký' : 'Gửi mã đăng nhập';
-  $('#loginhint').innerHTML = up ? 'Nhập tên và Gmail của bạn, mã số sẽ được gửi về Gmail. Nhập mã là vào dùng được luôn.'
+  $('#loginhint').innerHTML = up ? 'Nhập tên và Gmail của bạn, mã số sẽ được gửi về Gmail. Sau khi nhập mã, chờ Admin duyệt là dùng được nha.'
     : 'Mã gồm các con số sẽ được gửi về Gmail. Chưa có tài khoản thì bấm <b>Đăng ký</b> ở trên nha.';
   $('#loginerr').textContent = '';
 }
@@ -490,14 +491,28 @@ async function loadUsers(){
     githubReady = g.github_ready; validate();
     $('#ghstate').textContent = g.github_ready ? 'đã kết nối ✓' : 'chưa có mã ⚠';
     if(!g.github_ready) $('#ghbox').open = true;
-    const on = u.users.filter(x=>x.logged_in).length;
-    $('#admcount').textContent = u.users.length+' người · '+on+' đang đăng nhập';
+    const on = u.users.filter(x=>x.logged_in).length, wait = u.users.filter(x=>x.approved===false).length;
+    $('#admcount').innerHTML = (wait?'<b style="color:var(--gold)">⏳ '+wait+' người chờ duyệt</b> · ':'')+u.users.length+' người · '+on+' đang đăng nhập';
+    if(wait) $('#admdrop').open = true;
+    u.users.sort((a,b)=>(a.approved===false?0:1)-(b.approved===false?0:1));
     const box = $('#users'); box.innerHTML = '';
     for(const x of u.users){
       const self = x.id===me.id;
       const li = document.createElement('li');
       if(!x.active) li.className='off';
       li.dataset.q = ((x.display_name||'')+' '+x.email).toLowerCase();
+      if(x.approved===false){
+        li.dataset.q = ((x.display_name||'')+' '+x.email).toLowerCase();
+        li.className = 'pending';
+        li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span></div><div class="sub gm"></div>
+          <div class="sub" style="color:var(--gold)">⏳ Chờ duyệt · đăng ký ${fmtWhen(x.created_at)}</div></div></div>
+          <div class="acts"><button class="ok1" style="background:var(--ok);color:#102;border:0;font-weight:700">✓ Duyệt</button><button class="no1">✕ Từ chối</button></div>`;
+        li.querySelector('.nm').textContent = x.display_name || '(chưa có tên)';
+        li.querySelector('.gm').textContent = x.email;
+        li.querySelector('.ok1').onclick = ()=>act('admin_approve',{id:x.id, approve:true}, 'Đã duyệt '+(x.display_name||x.email)+' ✓');
+        li.querySelector('.no1').onclick = ()=>{ if(confirm('Từ chối và xoá đăng ký của '+x.email+'?')) act('admin_approve',{id:x.id, approve:false}, 'Đã từ chối'); };
+        box.appendChild(li); continue;
+      }
       li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
         <div class="sub gm"></div>
         <div class="sub">${x.logged_in?'🟢 '+esc(x.device_name||'Đang đăng nhập')+(x.last_login?' · '+fmtWhen(x.last_login):''):'⚪ Chưa đăng nhập'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div></div>
