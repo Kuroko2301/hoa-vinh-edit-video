@@ -102,6 +102,18 @@
   .link{background:none;border:0;color:var(--pink);font-size:14.5px;cursor:pointer;padding:8px 0;text-decoration:underline}
   .users{list-style:none;margin:0;padding:0}
   .users li{border-top:1px solid var(--line);padding:12px 0;display:flex;flex-direction:column;gap:8px}
+  .users .top{display:flex;gap:10px;align-items:center}
+  .users .top>div{flex:1;min-width:0}
+  .users .reset{background:var(--maroon2)!important;border-color:var(--pink)!important;font-weight:700;white-space:nowrap}
+  .users details summary{font-size:13px}
+  .admsum{list-style:none;display:flex;align-items:center;gap:14px;cursor:pointer;color:var(--text);font-size:20px}
+  .admsum::-webkit-details-marker{display:none}
+  .admsum small{color:var(--muted);font-size:14px;font-weight:400}
+  .admsum .chev{margin-left:auto;color:var(--muted);transition:transform .2s}
+  #admdrop[open] .chev{transform:rotate(180deg)}
+  .tabs{display:flex;background:#151012;border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:14px}
+  .tabs button{flex:1;background:none;border:0;color:var(--muted);padding:11px;border-radius:10px;font-size:16px;font-weight:700;cursor:pointer}
+  .tabs button.on{background:var(--maroon);color:var(--gold)}
   .users .em{font-weight:700;font-size:16px}
   .users .gm{word-break:break-all;color:#d8cbc6}
   .users .sub{color:var(--muted);font-size:13px}
@@ -125,11 +137,12 @@
   </header>
 
   <section class="card" id="login" hidden>
-    <div class="ttl"><div class="num">🔐</div><h2>Đăng nhập</h2></div>
+    <div class="tabs"><button id="tab-in" class="on">Đăng nhập</button><button id="tab-up">Đăng ký</button></div>
     <div id="step-email">
+      <input id="regname" type="text" autocomplete="name" placeholder="Tên của bạn (vd: Anh Tuấn)" hidden style="margin-bottom:10px">
       <input id="email" type="text" inputmode="email" autocomplete="email" placeholder="Nhập Gmail của bạn">
       <button class="btn p full" id="sendcode">Gửi mã đăng nhập</button>
-      <p class="hint">Mã gồm các con số sẽ được gửi về Gmail. Chỉ Gmail đã được <b>Admin cấp quyền</b> mới đăng nhập được.</p>
+      <p class="hint" id="loginhint">Mã gồm các con số sẽ được gửi về Gmail. Chưa có tài khoản thì bấm <b>Đăng ký</b> ở trên nha.</p>
     </div>
     <div id="step-code" hidden>
       <p class="hint" style="margin-top:0">Đã gửi mã về <b id="sentto"></b>. Mở Gmail (xem cả mục Spam/Quảng cáo) rồi nhập mã vào đây. Nếu mail chỉ có nút <b>Sign in</b>, bấm nút đó cũng được.</p>
@@ -179,17 +192,12 @@
   <p class="foot" id="foot">Máy edit miễn phí của GitHub: video được giữ 3 ngày, nhớ tải về nha.</p>
 
   <section class="card" id="adminbox" hidden>
-    <div class="ttl"><div class="num">👑</div><h2>Quản lý người dùng</h2></div>
-    <div class="addrow">
-      <input id="newemail" type="text" inputmode="email" placeholder="Gmail người mới">
-    </div>
-    <div class="addrow">
-      <input id="newname" type="text" placeholder="Tên (vd: Anh Tuấn)">
-      <select id="newrole"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
-    </div>
-    <button class="btn s full" id="adduser">+ Thêm người dùng</button>
-    <div class="err" id="adminerr"></div>
-    <ul class="users" id="users" style="margin-top:14px"></ul>
+    <details id="admdrop">
+      <summary class="admsum"><span class="num">👑</span><span><b>Quản lý người dùng</b><br><small id="admcount">…</small></span><span class="chev">▾</span></summary>
+      <input id="usearch" type="text" placeholder="🔍 Tìm tên hoặc Gmail" style="margin-top:14px">
+      <div class="err" id="adminerr"></div>
+      <ul class="users" id="users" style="margin-top:6px"></ul>
+    </details>
     <details id="ghbox" style="margin-top:16px">
       <summary>⚙ Mã kết nối GitHub (máy edit) · <span id="ghstate">…</span></summary>
       <input id="ghtoken" type="password" autocomplete="off" placeholder="Dán mã github_pat_..." style="margin-top:10px">
@@ -243,17 +251,33 @@ function showLogin(msg){
   $('#email').value = LS.get('email','');
   $('#loginerr').textContent = msg || '';
 }
+let signup = false;
+function setTab(up){
+  signup = up;
+  $('#tab-in').classList.toggle('on', !up); $('#tab-up').classList.toggle('on', up);
+  $('#regname').hidden = !up;
+  $('#sendcode').textContent = up ? 'Gửi mã đăng ký' : 'Gửi mã đăng nhập';
+  $('#loginhint').innerHTML = up ? 'Nhập tên và Gmail của bạn, mã số sẽ được gửi về Gmail. Nhập mã là vào dùng được luôn.'
+    : 'Mã gồm các con số sẽ được gửi về Gmail. Chưa có tài khoản thì bấm <b>Đăng ký</b> ở trên nha.';
+  $('#loginerr').textContent = '';
+}
+$('#tab-in').onclick = ()=>setTab(false);
+$('#tab-up').onclick = ()=>setTab(true);
 $('#sendcode').onclick = async ()=>{
   const email = $('#email').value.trim().toLowerCase();
+  const name = $('#regname').value.trim();
   $('#loginerr').textContent = '';
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ $('#loginerr').textContent='Gmail chưa đúng nha.'; return; }
+  if(!/^[^\s@]+@gmail\.com$/.test(email)){ $('#loginerr').textContent='Nhập đúng Gmail (…@gmail.com) nha.'; return; }
+  if(signup && !name){ $('#loginerr').textContent='Nhập tên của bạn nha.'; return; }
+  const label = $('#sendcode').textContent;
   $('#sendcode').disabled = true; $('#sendcode').textContent = 'Đang gửi mã...';
-  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser:false, emailRedirectTo: location.origin + location.pathname } });
-  $('#sendcode').disabled = false; $('#sendcode').textContent = 'Gửi mã đăng nhập';
+  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser: signup,
+    data: signup ? { display_name: name } : undefined, emailRedirectTo: location.origin + location.pathname } });
+  $('#sendcode').disabled = false; $('#sendcode').textContent = label;
   if(error){
     const m = error.message||'';
-    $('#loginerr').textContent = /signup|not allowed|not found/i.test(m) ? 'Gmail này chưa được Admin cấp quyền.'
-      : /rate|seconds|security purposes/i.test(m) ? 'Gửi mã hơi nhanh, chờ khoảng 1 phút rồi thử lại nha.' : 'Không gửi được mã: '+m;
+    $('#loginerr').innerHTML = /signup|not allowed|not found/i.test(m) ? 'Gmail này chưa đăng ký. Bấm <b>Đăng ký</b> ở trên nha.'
+      : /rate|seconds|security purposes/i.test(m) ? 'Gửi mã hơi nhanh, chờ khoảng 1 phút rồi thử lại nha.' : esc('Không gửi được mã: '+m);
     return;
   }
   LS.set('email', email);
@@ -466,23 +490,27 @@ async function loadUsers(){
     githubReady = g.github_ready; validate();
     $('#ghstate').textContent = g.github_ready ? 'đã kết nối ✓' : 'chưa có mã ⚠';
     if(!g.github_ready) $('#ghbox').open = true;
+    const on = u.users.filter(x=>x.logged_in).length;
+    $('#admcount').textContent = u.users.length+' người · '+on+' đang đăng nhập';
     const box = $('#users'); box.innerHTML = '';
     for(const x of u.users){
       const self = x.id===me.id;
       const li = document.createElement('li');
       if(!x.active) li.className='off';
-      li.innerHTML = `<div><div class="em"><span class="nm"></span></div><div class="sub gm"></div>
-        <div class="sub">${x.role==='admin'?'👑 Admin':'Người dùng'} · ${x.jobs} video${x.active?'':' · đã khoá'}${self?' · (bạn)':''}</div>
-        <div class="sub">${x.logged_in?'🟢 Đang đăng nhập: '+esc(x.device_name||'không rõ')+(x.last_login?' · từ '+fmtWhen(x.last_login):''):'⚪ Chưa đăng nhập thiết bị nào'}</div></div>
-        <div class="acts">${!self&&x.logged_in?'<button class="reset">🔄 Reset đăng nhập</button>':''}<button class="ren">✏️ Đổi tên</button>`+
-        (self?'</div>':`<select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
-          <button class="lock">${x.active?'🔒 Khoá':'🔓 Mở khoá'}</button><button class="del">🗑 Xoá</button></div>`);
+      li.dataset.q = ((x.display_name||'')+' '+x.email).toLowerCase();
+      li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
+        <div class="sub gm"></div>
+        <div class="sub">${x.logged_in?'🟢 '+esc(x.device_name||'Đang đăng nhập')+(x.last_login?' · '+fmtWhen(x.last_login):''):'⚪ Chưa đăng nhập'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div></div>
+        ${!self&&x.logged_in?'<button class="reset btn s" style="flex:none;padding:10px 12px;font-size:14px">🔄 Reset</button>':''}</div>`+
+        (self?'':`<details><summary>Thêm tuỳ chọn</summary><div class="acts" style="margin-top:8px"><button class="ren">✏️ Đổi tên</button>
+          <select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
+          <button class="lock">${x.active?'🔒 Khoá':'🔓 Mở khoá'}</button><button class="del">🗑 Xoá</button></div></details>`);
       li.querySelector('.nm').textContent = x.display_name || '(chưa có tên)';
       li.querySelector('.gm').textContent = x.email;
-      li.querySelector('.ren').onclick = ()=>{ const n = prompt('Tên mới cho '+x.email, x.display_name||''); if(n!==null) act('admin_update',{id:x.id, display_name:n.trim()}, 'Đã đổi tên'); };
       const rs = li.querySelector('.reset');
-      if(rs) rs.onclick = ()=>{ if(confirm('Reset đăng nhập của '+(x.display_name||x.email)+'? Máy cũ ('+(x.device_name||'không rõ')+') sẽ bị đăng xuất, người này đăng nhập lại ở máy mới được.')) act('admin_reset',{id:x.id},'Đã reset đăng nhập ✓'); };
+      if(rs) rs.onclick = ()=>{ if(confirm('Reset đăng nhập của '+(x.display_name||x.email)+'?\nMáy cũ ('+(x.device_name||'không rõ')+') sẽ bị đăng xuất, người này đăng nhập lại ở máy mới được.')) act('admin_reset',{id:x.id},'Đã reset đăng nhập ✓'); };
       if(!self){
+        li.querySelector('.ren').onclick = ()=>{ const n = prompt('Tên mới cho '+x.email, x.display_name||''); if(n!==null) act('admin_update',{id:x.id, display_name:n.trim()}, 'Đã đổi tên'); };
         const sel = li.querySelector('.role'); sel.value = x.role;
         sel.onchange = ()=>act('admin_update',{id:x.id, role:sel.value}, 'Đã đổi vai trò');
         li.querySelector('.lock').onclick = ()=>act('admin_update',{id:x.id, active:!x.active}, x.active?'Đã khoá':'Đã mở khoá');
@@ -490,6 +518,7 @@ async function loadUsers(){
       }
       box.appendChild(li);
     }
+    $('#usearch').dispatchEvent(new Event('input'));
   }catch(e){ $('#adminerr').textContent = e.message; }
 }
 async function act(action, payload, msg){
@@ -497,13 +526,8 @@ async function act(action, payload, msg){
   try{ await api(action, payload); toast(msg); }catch(e){ $('#adminerr').textContent = e.message; }
   loadUsers();
 }
-$('#adduser').onclick = async ()=>{
-  const email = $('#newemail').value.trim();
-  if(!email) return;
-  $('#adduser').disabled = true;
-  await act('admin_add', {email, role: $('#newrole').value, display_name: $('#newname').value.trim()}, 'Đã thêm '+email+' 💕');
-  $('#adduser').disabled = false; $('#newemail').value=''; $('#newname').value='';
-};
+$('#usearch').addEventListener('input', ()=>{ const q=$('#usearch').value.trim().toLowerCase();
+  document.querySelectorAll('#users li').forEach(li=>li.hidden = !!q && !li.dataset.q.includes(q)); });
 $('#savegh').onclick = async ()=>{
   const t = $('#ghtoken').value.trim(); if(!t) return;
   $('#savegh').disabled = true;

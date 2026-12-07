@@ -71,8 +71,17 @@ Deno.serve(async (req) => {
     const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
     const { data: u, error: ue } = await admin.auth.getUser(jwt);
     if (ue || !u?.user) throw new HttpError(401, "Phiên đăng nhập đã hết, bạn đăng nhập lại nha.");
-    const { data: me } = await admin.from("profiles").select("*").eq("id", u.user.id).maybeSingle();
-    if (!me) throw new HttpError(403, "Tài khoản này chưa được Admin cấp quyền.");
+    let { data: me } = await admin.from("profiles").select("*").eq("id", u.user.id).maybeSingle();
+    if (!me) {
+      // Anh em tự đăng ký bằng Gmail: lần đầu vào thì tạo hồ sơ "Người dùng".
+      const email = (u.user.email || "").toLowerCase();
+      if (!email.endsWith("@gmail.com")) throw new HttpError(403, "Chỉ đăng ký được bằng Gmail (@gmail.com).");
+      const name = String(u.user.user_metadata?.display_name || "").trim().slice(0, 60) || null;
+      const ins = await admin.from("profiles").upsert({ id: u.user.id, email, role: "user", active: true, display_name: name })
+        .select("*").single();
+      if (ins.error) throw new HttpError(500, ins.error.message);
+      me = ins.data;
+    }
     if (!me.active) throw new HttpError(403, "Tài khoản đã bị khoá. Liên hệ Admin nha.");
     const isAdmin = me.role === "admin";
     const body = await req.json().catch(() => ({}));
