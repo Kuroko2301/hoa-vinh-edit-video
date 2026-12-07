@@ -34,3 +34,7 @@ create policy "own jobs" on public.jobs for select to authenticated using (user_
 -- app_settings: không có policy, chỉ máy chủ (service role) đọc được.
 -- Admin duyệt người mới đăng ký (07/12)
 alter table public.profiles add column if not exists approved boolean not null default true;
+-- Kho skill lớn (07/12): bucket riêng tư, tối đa 50MB/tệp (giới hạn gói miễn phí)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('skills', 'skills', false, 52428800, array['application/zip','application/x-zip-compressed','application/octet-stream'])
+on conflict (id) do nothing;

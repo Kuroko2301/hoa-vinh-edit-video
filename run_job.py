@@ -1,7 +1,7 @@
 """Chạy 1 bước edit trên GitHub Actions: python run_job.py <download|transcribe|cut|broll|render>.
 
 Thông tin công việc lấy từ biến môi trường do workflow truyền vào:
-JOB_ID, DRIVE_URL, BUILTIN (JSON danh sách id skill có sẵn), SKILLS (JSON [{path, name}]).
+JOB_ID, DRIVE_URL, BUILTIN (JSON danh sách id skill có sẵn), SKILLS (JSON [{path|url, name}]).
 """
 import json
 import os
@@ -25,12 +25,41 @@ def gh_error(msg):
     print(f"::error title=Lỗi edit video::{msg[:3000]}", flush=True)
 
 
+def download_skill(url, i, name):
+    """Tải skill ZIP từ kho Supabase (link tạm có hạn)."""
+    import urllib.parse
+    import urllib.request
+    host = urllib.parse.urlparse(url).hostname or ""
+    if not host.endswith(".supabase.co"):
+        log(f"Link skill {name} không hợp lệ, bỏ qua")
+        return None
+    dest = os.path.join(WORK, "skills_dl", f"{i}.zip")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    try:
+        with urllib.request.urlopen(url, timeout=300) as r, open(dest, "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+    except Exception as e:  # noqa: BLE001
+        log(f"Không tải được skill {name}: {e}")
+        return None
+    log(f"Đã tải skill {name} ({os.path.getsize(dest) / 1e6:.1f} MB)")
+    return dest
+
+
 def skill_cfgs():
     cfgs = []
     for bid in json.loads(os.environ.get("BUILTIN") or "[]"):
         if bid in pipeline.BUILTIN_SKILLS:
             cfgs.append(dict(pipeline.BUILTIN_SKILLS[bid]))
     for i, s in enumerate(json.loads(os.environ.get("SKILLS") or "[]")):
+        if s.get("url"):
+            path = download_skill(s["url"], i, s.get("name"))
+            if not path:
+                continue
+            cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", str(i)), s.get("name") or "Skill")
+            if note:
+                log(f"Skill '{s.get('name')}': {note}")
+            cfgs.append(cfg)
+            continue
         path = os.path.normpath(s.get("path", ""))
         if not path.startswith("skills/") or not path.endswith(".zip") or not os.path.exists(path):
             log(f"Không thấy skill {s.get('name')} ({path}), bỏ qua")

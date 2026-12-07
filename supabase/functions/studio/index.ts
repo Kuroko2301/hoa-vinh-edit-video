@@ -119,12 +119,33 @@ Deno.serve(async (req) => {
         return json({ ok: true });
       }
 
+      case "skill_upload": {
+        const hash = String(body.hash || "");
+        if (!/^[0-9a-f]{16,64}$/.test(hash)) throw new HttpError(400, "Mã skill không hợp lệ.");
+        if (Number(body.size) > 50 * 1024 * 1024) throw new HttpError(400, "Skill quá 50MB.");
+        const path = `${hash}.zip`;
+        const ls = await admin.storage.from("skills").list("", { search: hash, limit: 5 });
+        if ((ls.data || []).some((f: any) => f.name === path)) return json({ exists: true, path });
+        const up = await admin.storage.from("skills").createSignedUploadUrl(path, { upsert: true });
+        if (up.error || !up.data) throw new HttpError(500, "Không tạo được chỗ tải skill: " + (up.error?.message || ""));
+        return json({ exists: false, path, token: up.data.token });
+      }
+
       case "dispatch": {
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
         const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
-        const zips: { path: string; name: string }[] = [];
+        const zips: { path?: string; url?: string; name: string }[] = [];
         for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
+          if (s.hash) {
+            // Skill lớn: đã tải thẳng lên kho Supabase, đưa máy edit link tải tạm (2 giờ).
+            const hash = String(s.hash);
+            if (!/^[0-9a-f]{16,64}$/.test(hash)) throw new HttpError(400, "Mã skill không hợp lệ.");
+            const sg = await admin.storage.from("skills").createSignedUrl(`${hash}.zip`, 7200);
+            if (sg.error || !sg.data?.signedUrl) throw new HttpError(400, `Skill "${s.name}" chưa tải lên xong, bạn bấm lại nha.`);
+            zips.push({ url: sg.data.signedUrl, name: String(s.name || "Skill").slice(0, 80) });
+            continue;
+          }
           const b64 = String(s.b64 || "");
           if (b64.length > 28_000_000) throw new HttpError(400, `Skill "${s.name}" quá lớn.`);
           const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));

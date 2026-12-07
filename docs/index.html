@@ -178,7 +178,7 @@
     <div class="chips" id="chips"></div>
     <button class="add" id="addbtn">+ Thêm skill khác</button>
     <input type="file" id="zip" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden>
-    <p class="hint">Thêm skill bằng <b>tệp ZIP</b> từ điện thoại, tên skill lấy theo tên tệp. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
+    <p class="hint">Thêm skill bằng <b>tệp ZIP</b> (tối đa 50MB) từ điện thoại, tên skill lấy theo tên tệp. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
   </section>
 
   <button class="go" id="go" disabled>
@@ -392,7 +392,7 @@ $('#zip').onchange = async e=>{
   let added = 0, bad = [];
   for(const f of files){
     try{
-      if(f.size > 20*1024*1024){ bad.push((f.name||'tệp')+' (quá 20MB)'); continue; }
+      if(f.size > 50*1024*1024){ bad.push((f.name||'tệp')+' (quá 50MB)'); continue; }
       const buf = await f.arrayBuffer();               // đọc hẳn vào bộ nhớ (Android hay mất tệp gốc)
       const h = new Uint8Array(buf.slice(0,4));
       if(!(h[0]===0x50 && h[1]===0x4B)){ bad.push((f.name||'tệp')+' (không phải ZIP)'); continue; }
@@ -424,6 +424,17 @@ $('#link').addEventListener('input', ()=>{ LS.set('link',$('#link').value.trim()
 
 function b64(buf){ let s=''; const a=new Uint8Array(buf); for(let i=0;i<a.length;i+=0x8000) s+=String.fromCharCode.apply(null,a.subarray(i,i+0x8000)); return btoa(s); }
 
+async function uploadSkill(s){
+  const buf = await s.blob.arrayBuffer();
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
+  const r = await api('skill_upload', {hash, size: buf.byteLength});
+  if(!r.exists){
+    $('#gohint').textContent = 'Đang tải skill “'+s.name+'” lên ('+(buf.byteLength/1048576).toFixed(1)+' MB)...';
+    const { error } = await sb.storage.from('skills').uploadToSignedUrl(r.path, r.token, new Blob([buf],{type:'application/zip'}), {contentType:'application/zip', upsert:true});
+    if(error) throw new Error('Không tải được skill “'+s.name+'”: '+error.message);
+  }
+  return hash;
+}
 $('#go').onclick = async ()=>{
   const chosen = skills.filter(s=>selected.has(s.id));
   const def = LS.get('default',null);
@@ -432,7 +443,7 @@ $('#go').onclick = async ()=>{
   try{
     $('#gohint').textContent = 'Đang gửi skill và gọi máy edit...';
     const zs = [];
-    for(const s of chosen.filter(s=>!s.builtin)) zs.push({name:s.name, b64: b64(await s.blob.arrayBuffer())});
+    for(const s of chosen.filter(s=>!s.builtin)) zs.push({name:s.name, hash: await uploadSkill(s)});
     const r = await api('dispatch', {drive_url: $('#link').value.trim(),
       builtin: chosen.filter(s=>s.builtin).map(s=>s.id.slice(2)), skills: zs});
     LS.set('job', {id: r.job_id, owner: me.id, skills: chosen.map(s=>s.name), t: Date.now()});
