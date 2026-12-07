@@ -131,7 +131,7 @@
       <p class="hint">Mã gồm các con số sẽ được gửi về Gmail. Chỉ Gmail đã được <b>Admin cấp quyền</b> mới đăng nhập được.</p>
     </div>
     <div id="step-code" hidden>
-      <p class="hint" style="margin-top:0">Đã gửi mã về <b id="sentto"></b>. Mở Gmail (xem cả mục Spam/Quảng cáo) rồi nhập mã vào đây:</p>
+      <p class="hint" style="margin-top:0">Đã gửi mã về <b id="sentto"></b>. Mở Gmail (xem cả mục Spam/Quảng cáo) rồi nhập mã vào đây. Nếu mail chỉ có nút <b>Sign in</b>, bấm nút đó cũng được.</p>
       <input id="code" class="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="••••••">
       <button class="btn p full" id="verify">Đăng nhập</button>
       <button class="link" id="back">← Đổi Gmail / gửi lại mã</button>
@@ -243,7 +243,7 @@ $('#sendcode').onclick = async ()=>{
   $('#loginerr').textContent = '';
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ $('#loginerr').textContent='Gmail chưa đúng nha.'; return; }
   $('#sendcode').disabled = true; $('#sendcode').textContent = 'Đang gửi mã...';
-  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser:false } });
+  const { error } = await sb.auth.signInWithOtp({ email, options:{ shouldCreateUser:false, emailRedirectTo: location.origin + location.pathname } });
   $('#sendcode').disabled = false; $('#sendcode').textContent = 'Gửi mã đăng nhập';
   if(error){
     const m = error.message||'';
@@ -502,7 +502,7 @@ function notify(msg){
   await loadSkills();
   bellState();
   const { data:{ session } } = await sb.auth.getSession();
-  if(session) await enterApp(); else showLogin();
+  if(session){ if(location.hash) history.replaceState(null,'',location.pathname); await enterApp(); } else showLogin();
   sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT') showLogin(); });
 })();
 </script>
