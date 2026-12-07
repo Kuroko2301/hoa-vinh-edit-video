@@ -79,9 +79,9 @@ Deno.serve(async (req) => {
     const action = body.action as string;
     const sid = sessionId(jwt);
     const otherDevice = !!me.session_id && me.session_id !== sid;
-    // Mỗi Gmail chỉ đăng nhập 1 thiết bị: phiên cũ bị chặn khi đã có thiết bị mới.
-    if (otherDevice && action !== "me" && action !== "claim") {
-      throw new HttpError(409, `Tài khoản vừa đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}), nên máy này đã bị đăng xuất.`);
+    // Mỗi Gmail chỉ 1 thiết bị: chỉ máy đã "nhận" phiên mới được dùng web.
+    if (!["me", "claim", "logout"].includes(action) && (!sid || me.session_id !== sid)) {
+      throw new HttpError(409, "Phiên đăng nhập trên máy này không còn hiệu lực (Admin đã reset hoặc tài khoản đang dùng ở thiết bị khác).");
     }
     const needAdmin = () => { if (!isAdmin) throw new HttpError(403, "Chỉ Admin mới làm được việc này."); };
 
@@ -94,9 +94,18 @@ Deno.serve(async (req) => {
 
       case "claim": {
         if (!sid) throw new HttpError(400, "Phiên đăng nhập không hợp lệ.");
+        if (otherDevice && !isAdmin) throw new HttpError(423, `Gmail này đang đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}). Đăng xuất ở máy đó, hoặc nhờ Admin bấm "Reset đăng nhập".`);
         await admin.from("profiles").update({ session_id: sid,
           device_name: String(body.device || "").slice(0, 60) || null, last_login: new Date().toISOString() }).eq("id", me.id);
         await admin.auth.admin.signOut(jwt, "others").catch(() => {});
+        return json({ ok: true });
+      }
+
+      case "logout": {
+        if (sid && me.session_id === sid) {
+          await admin.from("profiles").update({ session_id: null, device_name: null }).eq("id", me.id);
+        }
+        await admin.auth.admin.signOut(jwt, "local").catch(() => {});
         return json({ ok: true });
       }
 
@@ -183,11 +192,19 @@ Deno.serve(async (req) => {
       case "admin_users": {
         needAdmin();
         const { data: users } = await admin.from("profiles")
-          .select("id,email,display_name,role,active,created_at,device_name,last_login").order("created_at");
+          .select("id,email,display_name,role,active,created_at,device_name,last_login,session_id").order("created_at");
         const { data: js } = await admin.from("jobs").select("user_id");
         const count: Record<string, number> = {};
         (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
-        return json({ users: (users || []).map((x: any) => ({ ...x, jobs: count[x.id] || 0 })) });
+        return json({ users: (users || []).map(({ session_id, ...x }: any) =>
+          ({ ...x, logged_in: !!session_id, jobs: count[x.id] || 0 })) });
+      }
+      case "admin_reset": {
+        needAdmin();
+        const id = String(body.id);
+        const { error } = await admin.from("profiles").update({ session_id: null, device_name: null }).eq("id", id);
+        if (error) throw new HttpError(500, error.message);
+        return json({ ok: true });
       }
       case "admin_add": {
         needAdmin();
@@ -213,7 +230,7 @@ Deno.serve(async (req) => {
       case "admin_update": {
         needAdmin();
         const id = String(body.id);
-        if (id === me.id) throw new HttpError(400, "Không tự đổi quyền hay khoá chính mình được.");
+        if (id === me.id && (body.role !== undefined || body.active !== undefined)) throw new HttpError(400, "Không tự đổi quyền hay khoá chính mình được.");
         const patch: Record<string, unknown> = {};
         if (body.role === "admin" || body.role === "user") patch.role = body.role;
         if (typeof body.active === "boolean") { patch.active = body.active; if (!body.active) patch.session_id = null; }
