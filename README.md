@@ -9,3 +9,13 @@ Web edit video dọc tự động, chạy miễn phí:
 - **Bộ máy edit**: `pipeline.py` (+ `run_job.py` chạy từng bước).
 - **Skill ZIP** người dùng tải lên được lưu ở `skills/`.
 - Video thành phẩm nằm ở Release `videos`, tự xoá sau 3 ngày.
+
+## Cập nhật 09/12/2026
+
+- Skill **Video Siêu Ngắn** (không B-roll) và **Video Siêu Ngắn – B-roll** làm giống 2 video mẫu Di gửi:
+  tiêu đề 3 dòng `title.style = "sieu_ngan"` (📍 đường • quận / điểm mạnh vàng font Anton / ngang x dài • tầng • giá),
+  form cuối hiện khung trước rồi chữ, B-roll dạng thẻ ngang 1080x810 dưới tiêu đề với nền là video chính làm mờ
+  (`broll.mode = "card"`), chèn đúng chỗ ngừng nói trước form (`broll.placement = "smart"`) + tiếng whoosh.
+- Che số nhà / biển số xe / số điện thoại: OCR mới (rapidocr 3), phân loại SĐT / biển số / số nhà,
+  bám theo vật khi máy quay lia hoặc xe chạy.
+- Whisper `large-v3-turbo` (nghe tiếng Việt chuẩn hơn, nhanh hơn medium), thư viện và GitHub Actions bản mới nhất.

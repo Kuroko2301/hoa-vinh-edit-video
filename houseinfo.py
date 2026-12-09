@@ -20,12 +20,14 @@ STRONG = [
     (r"mặt tiền đường\s*(\d+)\s*m\b", "MẶT TIỀN ĐƯỜNG {0}M", "MẶT TIỀN"),
     (r"lô góc|căn góc|2 mặt tiền|hai mặt tiền", "CĂN GÓC 2 MẶT TIỀN", "CĂN GÓC"),
     (r"mặt tiền|mặt phố", "NHÀ MẶT TIỀN", "MẶT TIỀN"),
+    (r"hẻm xe tải|hẻm ô tô tải|xe tải (?:vào|tận|né|tránh)", "HẺM XE TẢI", "HẺM XE TẢI"),
     (r"hẻm xe hơi|\bhxh\b|hẻm ô tô|ô tô tránh|xe hơi tránh", "HẺM XE HƠI", "HẺM XE HƠI"),
     (r"xe hơi ngủ trong nhà|ô tô ngủ trong nhà", "XE HƠI NGỦ TRONG NHÀ", "HẺM XE HƠI"),
     (r"lô đất|đất nền|đất trống", "LÔ ĐẤT ĐẸP", "ĐẤT"),
     (r"dòng tiền|cho thuê", "NHÀ DÒNG TIỀN", "DÒNG TIỀN"),
 ]
-EXTRAS = [(r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
+EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), (r"hẻm xe hơi\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe hơi {0}m"),
+          (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
           (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô")]
 
 
@@ -154,7 +156,7 @@ def _district(text):
 
 
 def _ward(text, district):
-    m = re.search(r"(?:\bphường|\bP\.)\s*((?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*\s?){1,3}|\d{1,2})", text)
+    m = re.search(r"(?:\b[Pp]hường|\bP\.)[ \t]*((?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*[ \t]?){1,3}|\d{1,2})", text)
     if m:
         w = m.group(1).strip()
         if not district or strip_accents(w).lower() != strip_accents(district).lower():
@@ -179,6 +181,32 @@ def _floors(low):
     if m and 1 <= int(m.group(1)) <= 15:
         return int(m.group(1)), None
     return None, None
+
+
+LANDMARK_PRE = r"(kế bên|sát bên|ngay cạnh|cạnh bên|gần|đối diện|sát|kế)"
+
+
+def _landmark(text):
+    """Tiện ích nổi tiếng kế bên: "Kế bên AEON Tân Phú" -> "KẾ BÊN AEON TÂN PHÚ" (dòng tiêu đề giữa)."""
+    for m in re.finditer(LANDMARK_PRE + r"[ \t]+((?:[\wÀ-ỹ&'.-]+[ \t]?){1,5})", text, re.IGNORECASE):
+        pre = m.group(1)
+        words = []
+        for w in m.group(2).split():
+            lw = w.lower().strip(".,")
+            if lw in ("chợ", "bệnh", "viện", "trường", "công", "viên", "siêu", "thị", "ga", "sân", "bay") or \
+                    w[0].isupper() or w[0].isdigit():
+                words.append(w.strip(".,;"))
+                if w[-1] in ".,;":
+                    break
+            else:
+                break
+        # cần ít nhất 1 tên riêng viết hoa (AEON, Vincom...) chứ không phải "gần chợ" chung chung
+        if not words or not any(x[:1].isupper() for x in words) or len(" ".join(words)) < 3:
+            continue
+        if words[0].lower() in ("quận", "phường", "đường", "giá", "dt", "diện", "trung"):
+            continue
+        return (pre + " " + " ".join(words)).upper()
+    return ""
 
 
 def parse_facts(text):
@@ -226,7 +254,17 @@ def parse_facts(text):
             F["strong"] = label.format(*m.groups()).upper()
             F["loai"] = loai
             break
-    F["extras"] = [lab for pat, lab in EXTRAS if re.search(pat, low)][:2]
+    ex = []
+    for pat, lab in EXTRAS:
+        m = re.search(pat, low)
+        if m and not (lab.startswith("Hẻm") and any(e.startswith("Hẻm") for e in ex)):
+            ex.append(lab.format(*m.groups()))
+    F["extras"] = ex[:2]
+    lm = _landmark(text)
+    if lm:
+        F["landmark"] = lm
+        if F.get("ward") and F["ward"].upper() in lm:
+            del F["ward"]
     return F
 
 
@@ -251,6 +289,8 @@ def describe(F):
         bits.append(f"giá {_fmt(F['price'])} tỷ")
     if F.get("strong"):
         bits.append(F["strong"])
+    if F.get("landmark"):
+        bits.append(F["landmark"])
     return ", ".join(bits)
 
 
@@ -279,6 +319,8 @@ def to_highlights(F):
         add("strong", F["strong"], loai=F.get("loai", ""))
     if F.get("extras"):
         add("extras", " • ".join(F["extras"]))
+    if F.get("landmark"):
+        add("landmark", F["landmark"])
     return H
 
 

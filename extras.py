@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 import subprocess
 import time
 import urllib.parse
@@ -125,43 +126,170 @@ _OCR = None
 def _ocr():
     global _OCR
     if _OCR is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _OCR = RapidOCR()
+        try:  # rapidocr 3.x (bản mới)
+            from rapidocr import RapidOCR
+            eng = RapidOCR(params={"Global.log_level": "error"}) if _accepts_params(RapidOCR) else RapidOCR()
+
+            def run(img):
+                r = eng(img)
+                if r is None or getattr(r, "boxes", None) is None:
+                    return []
+                return [(b.tolist(), t, float(c)) for b, t, c in zip(r.boxes, r.txts, r.scores)]
+        except ImportError:  # bản cũ rapidocr_onnxruntime
+            from rapidocr_onnxruntime import RapidOCR
+            eng = RapidOCR()
+
+            def run(img):
+                res, _ = eng(img)
+                return res or []
+        _OCR = run
     return _OCR
+
+
+def _accepts_params(cls):
+    import inspect
+    try:
+        return "params" in inspect.signature(cls.__init__).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+# Biển số xe VN: 51G-123.45, 59A1-234.56, 30E 12345, 2 dòng "59-A1" / "234.56"
+_PLATE = re.compile(r"\d{2}[-\s.]?[A-Z]{1,2}\d?[-\s.]?(\d{3}\.?\d{1,2})?$")
+_PLATE_LOW = re.compile(r"^\d{3}\.\d{2}$|^\d{4,5}$")
+# Số nhà: 123, 12A, 123/45, 45/2/1B, "Số 45", "SN 12"
+_HOUSE = re.compile(r"^(SO|SN|NO\.?|NHA)?\s*\d{1,4}[A-Z]?(\s*/\s*\d{1,4}[A-Z]?){0,3}$")
+# Chữ thông số / giá trên bảng, tiêu đề: không phải thông tin riêng tư
+_SPEC = re.compile(r"\d\s*[x×*]\s*\d|\bm2\b|m²|tang|\bty\b|\bty\.|trieu|ty\s*$|%|phong|\bpn\b|\bwc\b|"
+                   r"km|\bnam\b|gio|phut|\d{1,2}:\d{2}")
+
+
+def _ascii(s):
+    s = unicodedata.normalize("NFD", s or "")
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.replace("đ", "d").replace("Đ", "D")
+
+
+def classify_text(txt, min_digits=2):
+    """Loại chữ cần che: "phone", "plate", "house" hoặc "" (không che)."""
+    raw = (txt or "").strip()
+    t = re.sub(r"\s+", "", raw)
+    d = sum(c.isdigit() for c in t)
+    if d == 0:
+        return ""
+    up = _ascii(raw).upper()
+    low = _ascii(raw).lower()
+    # SĐT: 9–11 số, có thể có chấm/gạch/cách, đầu 0 hoặc 84 (kể cả "Hotline: 0909...")
+    for m in re.finditer(r"(\+?84|0)[\d\s.\-]{8,15}", raw):
+        if 9 <= sum(c.isdigit() for c in m.group(0)) <= 12:
+            return "phone"
+    compact = re.sub(r"\s+", "", up)
+    if _PLATE.fullmatch(compact) and d >= 2 or _PLATE_LOW.fullmatch(compact):
+        return "plate"
+    if _SPEC.search(low):
+        return ""
+    if _HOUSE.fullmatch(up.strip()) and (d >= min_digits or "/" in up or re.match(r"^(SO|SN|NHA)", up)):
+        return "house"
+    if d < min_digits:
+        return ""
+    ok = sum(c.isdigit() or c in "-./,:" or (c.isalpha() and c.isupper()) for c in t)
+    return "other" if ok / max(1, len(t)) >= 0.7 else ""
 
 
 def sensitive(txt, min_digits=2):
     """Chữ có phải số nhà / biển số / số điện thoại không."""
-    t = re.sub(r"\s+", "", txt or "")
-    d = sum(c.isdigit() for c in t)
-    if d < min_digits:
-        return False
-    ok = sum(c.isdigit() or c in "-./,:" or (c.isalpha() and c.isupper()) for c in t)
-    return ok / max(1, len(t)) >= 0.6
+    return bool(classify_text(txt, min_digits))
 
 
 def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
-    """Dò vùng chữ số trên 1 khung hình (chia đôi trên/dưới cho OCR nhìn rõ chữ nhỏ)."""
+    """Dò vùng chữ số trên 1 khung hình (chia đôi trên/dưới cho OCR nhìn rõ chữ nhỏ).
+    Trả về [x0, y0, x1, y1, chữ, loại]."""
     H, W = img_bgr.shape[:2]
     out = []
     parts = [(0, img_bgr)] if H <= W * 1.2 else [(0, img_bgr[: H // 2 + 60]), (H // 2 - 60, img_bgr[H // 2 - 60:])]
     for oy, part in parts:
         try:
-            res, _ = _ocr()(part)
+            res = _ocr()(part)
         except Exception:  # noqa: BLE001
             res = None
         for item in res or []:
             box, txt, conf = item[0], item[1], float(item[2])
-            if conf < min_conf or not sensitive(txt, min_digits):
+            kind = classify_text(txt, min_digits) if conf >= min_conf else ""
+            if not kind:
                 continue
             xs = [p[0] for p in box]
             ys = [p[1] + oy for p in box]
             x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
             bw, bh = x1 - x0, y1 - y0
-            px, py = bw * pad + 6, bh * pad + 6
-            out.append([max(0, int(x0 - px)), max(0, int(y0 - py)),
-                        min(W, int(x1 + px)), min(H, int(y1 + py)), txt])
+            # biển số / SĐT: che rộng hơn để mất luôn viền bảng, chữ nhỏ vẫn che đủ
+            k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
+            px, py = bw * k + 8 + bh * 0.3, bh * k + 8
+            box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind]
+            # bỏ chỗ trùng giữa 2 nửa khung
+            if not any(_iou(box, o) > 0.5 for o in out):
+                out.append(box)
     return out
+
+
+def _iou(a, b):
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, x1 - x0) * max(0, y1 - y0)
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+class _Tracker:
+    """Bám theo vùng đã che giữa 2 lần dò (máy quay lia / xe chạy): dò lại vị trí bằng
+    so khớp mẫu ảnh xám thu nhỏ, giữ thêm 1 nhịp khi OCR lỡ không thấy."""
+
+    def __init__(self, hold, scale=0.5):
+        self.tracks = []
+        self.hold = hold
+        self.s = scale
+
+    def _tmpl(self, g, b):
+        s = self.s
+        x0, y0, x1, y1 = [int(v * s) for v in b[:4]]
+        return g[max(0, y0):max(y0 + 2, y1), max(0, x0):max(x0 + 2, x1)].copy()
+
+    def detect(self, g, t, boxes):
+        for b in boxes:
+            best = max(self.tracks, key=lambda tr: _iou(tr["box"], b), default=None)
+            if best is not None and _iou(best["box"], b) > 0.15:
+                # gộp: lấy khung lớn hơn chút cho chắc
+                nb = [min(best["box"][0], b[0]) * 0.3 + b[0] * 0.7, min(best["box"][1], b[1]) * 0.3 + b[1] * 0.7,
+                      max(best["box"][2], b[2]) * 0.3 + b[2] * 0.7, max(best["box"][3], b[3]) * 0.3 + b[3] * 0.7]
+                best.update(box=nb, seen=t, tmpl=self._tmpl(g, nb))
+            else:
+                self.tracks.append({"box": [float(v) for v in b[:4]], "seen": t, "tmpl": self._tmpl(g, b)})
+
+    def step(self, g, t):
+        import cv2
+        s = self.s
+        H, W = g.shape[:2]
+        keep = []
+        for tr in self.tracks:
+            if t - tr["seen"] > self.hold:
+                continue
+            tm = tr["tmpl"]
+            th, tw = tm.shape[:2]
+            if th >= 6 and tw >= 6:
+                x0, y0, x1, y1 = [v * s for v in tr["box"]]
+                mx, my = max(12, int(tw * 0.8)), max(12, int(th * 0.8))
+                sx0, sy0 = max(0, int(x0) - mx), max(0, int(y0) - my)
+                sx1, sy1 = min(W, int(x1) + mx), min(H, int(y1) + my)
+                win = g[sy0:sy1, sx0:sx1]
+                if win.shape[0] > th and win.shape[1] > tw:
+                    r = cv2.matchTemplate(win, tm, cv2.TM_CCOEFF_NORMED)
+                    _, score, _, loc = cv2.minMaxLoc(r)
+                    if score > 0.45:
+                        nx, ny = (sx0 + loc[0]) / s, (sy0 + loc[1]) / s
+                        dx, dy = nx - tr["box"][0], ny - tr["box"][1]
+                        tr["box"] = [tr["box"][0] + dx, tr["box"][1] + dy, tr["box"][2] + dx, tr["box"][3] + dy]
+            keep.append(tr)
+        self.tracks = keep
+        return [tr["box"] for tr in keep]
 
 
 def blur_boxes(img, boxes):
@@ -173,8 +301,8 @@ def blur_boxes(img, boxes):
         if x1 - x0 < 4 or y1 - y0 < 4:
             continue
         roi = img[y0:y1, x0:x1]
-        k = max(15, (min(x1 - x0, y1 - y0) // 2) | 1)
-        small = cv2.resize(roi, (max(1, (x1 - x0) // 10), max(1, (y1 - y0) // 10)), interpolation=cv2.INTER_AREA)
+        k = max(21, (min(x1 - x0, y1 - y0) * 2 // 3) | 1)
+        small = cv2.resize(roi, (max(1, (x1 - x0) // 16), max(1, (y1 - y0) // 16)), interpolation=cv2.INTER_AREA)
         roi = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
         img[y0:y1, x0:x1] = cv2.GaussianBlur(roi, (k, k), 0)
     return img
@@ -220,7 +348,7 @@ def mask_video(src, dst, mcfg, fps, log):
     W, H = _probe_wh(src)
     if not W or not H:
         return -1
-    every = max(0.1, float(mcfg.get("every", 0.25)))
+    every = max(0.1, float(mcfg.get("every", 0.5)))
     min_digits = int(mcfg.get("min_digits", 2))
     pad = float(mcfg.get("pad", 0.35))
     fsz = W * H * 3
@@ -245,27 +373,32 @@ def mask_video(src, dst, mcfg, fps, log):
     if texts:
         log("Che số: thấy " + ", ".join(texts[:12]) + (" …" if len(texts) > 12 else ""))
 
-    def boxes_at(t):
-        i = int(t / every)
-        bs = []
-        for j in (i - 1, i, i + 1, i + 2):
-            if 0 <= j < len(samples) and abs(samples[j][0] - t) <= every * 1.6:
-                bs += samples[j][1]
-        return bs + manual_boxes(mcfg, t, W, H)
-
-    # Lượt 2: làm mờ từng khung
+    # Lượt 2: làm mờ từng khung, bám theo vật giữa các lần dò
+    tracker = _Tracker(hold=every * 2.2)
     dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
                            stdout=subprocess.PIPE)
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
                             "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset",
                             "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", dst], stdin=subprocess.PIPE)
+    import cv2
     n = 0
+    nxt = 0
     while True:
         buf = dec.stdout.read(fsz)
         if len(buf) < fsz:
             break
         img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).copy()
-        bs = boxes_at(n / float(fps))
+        t = n / float(fps)
+        g = cv2.cvtColor(cv2.resize(img, (W // 2, H // 2), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        tracker.step(g, t)
+        while nxt < len(samples) and samples[nxt][0] <= t + 0.5 / fps:
+            tracker.detect(g, t, samples[nxt][1])
+            nxt += 1
+        bs = [tr["box"] for tr in tracker.tracks]
+        # vùng sắp được dò thấy ở mẫu kế tiếp: che sẵn (chữ vừa lọt vào khung)
+        if nxt < len(samples) and samples[nxt][0] - t <= every:
+            bs = bs + [b for b in samples[nxt][1] if not any(_iou(b, o) > 0.3 for o in bs)]
+        bs = bs + manual_boxes(mcfg, t, W, H)
         if bs:
             img = blur_boxes(img, bs)
         enc.stdin.write(img.tobytes())
@@ -752,6 +885,8 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
             log(f"Form cuối: dời lên {FY_shift}px để không đè mặt")
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     img.alpha_composite(fr, (FX, FY))
+    # lớp khung riêng để video hiện khung trước rồi chữ sau (giống mẫu)
+    img.save(path.replace(".png", "_frame.png"))
     PH = find_font(font_dirs, ("Phudu-Variable.ttf", "Phudu"))
     MO = find_font(font_dirs, ("Montserrat-Black.ttf", "Montserrat_900Black.ttf", "Montserrat"))
     DG = find_font(font_dirs, ("DelaGothicOne-Regular.ttf", "DelaGothic"))
@@ -772,7 +907,11 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
         for i, wd_ in enumerate(words):
             _styled(img, (cx, int(y0 + i * lh)), wd_, fnt, "r5")
     # trên phải: Đường • P.Phường
-    top = " • ".join(x for x in [st["text"] if st else "",
+    st_txt = st["text"] if st else ""
+    if st_txt and f.get("street_prefix", False) is False:
+        bare = re.sub(r"^(Đường|Phố)\s+", "", st_txt)
+        st_txt = st_txt if (re.search(r"\d", bare) or len(bare) <= 3) else bare
+    top = " • ".join(x for x in [st_txt,
                                  ("P." + strip_kind(wd["text"])) if wd else ""] if x)
     rw = FX + FW - VX - int(30 * sc)
     if top:
@@ -784,7 +923,8 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
                                 (extras_h["text"].split(" • ")[0] if extras_h else "") or (dirn["text"] if dirn else "")] if x)
     struct = fl.get("structure") if fl else None
     l3 = " • ".join(x for x in [struct or (fl["text"] if fl else ""),
-                                (rooms["text"].replace(" Phòng ngủ", "PN") if rooms else "")] if x)
+                                ((rooms["text"].replace(" Phòng ngủ", "PN") if f.get("rooms_short") else rooms["text"])
+                                 if rooms else "")] if x)
     lines = [(t, s) for t, s in ((l1, 62), (l2, 48), (l3, 48)) if t]
     if lines:
         fonts = [_fitv(MO, t, int(s * sc), rw) for t, s in lines]
@@ -806,3 +946,20 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
         _styled(img, (W // 2, loai_cy), loai.upper(), _fitv(BU, loai.upper(), int(100 * sc), FW), "n8")
     img.save(path)
     return True
+
+
+def form_text_layer(full_png, frame_png, out_png):
+    """Lớp chữ của form = form đầy đủ trừ lớp khung (để chữ hiện sau khung)."""
+    from PIL import Image, ImageChops
+    a = Image.open(full_png).convert("RGBA")
+    b = Image.open(frame_png).convert("RGBA")
+    # giữ điểm ảnh khác lớp khung (chữ, viền chữ); chỗ chỉ có khung thì trong suốt
+    d = ImageChops.difference(a, b)
+    m = d.getchannel(0)
+    for ch in (1, 2, 3):   # tính cả kênh trong suốt: viền chữ đen trên nền trong suốt vẫn giữ
+        m = ImageChops.lighter(m, d.getchannel(ch))
+    diff = m.point(lambda v: 255 if v > 6 else 0)
+    out = a.copy()
+    out.putalpha(ImageChops.multiply(a.getchannel("A"), diff))
+    out.save(out_png)
+    return out_png
