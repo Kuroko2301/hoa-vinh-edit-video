@@ -52,12 +52,16 @@ DEFAULTS = {
         "font": "Be Vietnam Pro Black", "size": 92, "color": "#FFFFFF", "accent": "#FFE000",
         "y": [460, 590, 715],
     },
-    "broll": {"enabled": True, "start": 3.0, "every": 6.0, "length": 2.5, "fill_length": 3.5},
+    # mode "full": B-roll phủ kín khung · "card": thẻ ngang 1080x810 nằm dưới tiêu đề, nền là video chính làm mờ
+    # placement "smart": rải đều trong khoảng trước form, mỗi cảnh bắt đầu đúng đầu 1 từ đang nói
+    "broll": {"enabled": True, "start": 3.0, "every": 6.0, "length": 2.5, "fill_length": 3.5,
+              "mode": "full", "placement": "smart", "min_gap": 0.6, "form_gap": 0.35, "max": 12,
+              "skip_start": 0.3, "card": {"y": 790, "height": 810, "bg_blur": 10, "bg_dim": 0.04}},
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
     "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
     "ending": {"fade": 0.3},
     # Phần thêm (extras.py), bật trong skill.json
-    "mask": {"enabled": False, "aroll": True, "broll": True, "every": 0.25, "min_digits": 2, "pad": 0.35,
+    "mask": {"enabled": False, "aroll": True, "broll": True, "every": 0.5, "min_digits": 2, "pad": 0.35,
              "boxes": []},
     "price_box": {"enabled": False, "duration": 5.0, "y": 1000, "bg": "#1B2F6E", "price_color": "#F2B33A",
                   "label_color": "#FFFFFF", "unit": "Ty", "font": ""},
@@ -453,6 +457,89 @@ def image_filter(inp, out, path, W, H, fps, L):
             f"trim=duration={L:.2f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[{out}]")
 
 
+def card_geom(cfg):
+    """(x, y, w, h) của thẻ B-roll khi broll.mode = "card", không thì None."""
+    bl = cfg.get("broll") or {}
+    if bl.get("mode") != "card":
+        return None
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    c = bl.get("card") or {}
+    ch = int(c.get("height", round(W * 3 / 4))) // 2 * 2
+    cy = int(c.get("y", 790))
+    return 0, max(0, min(H - ch, cy)), W, ch
+
+
+def cover_filter(inp, out, vinfo, CW, CH, fps):
+    """Đưa nguồn về đúng khung CW x CH (cắt đầy khung, không viền)."""
+    pre = sdr_filter(vinfo)
+    return (f"[{inp}]{pre}scale={CW}:{CH}:force_original_aspect_ratio=increase,"
+            f"crop={CW}:{CH},setsar=1,fps={fps},format=yuv420p[{out}]")
+
+
+def card_image_filter(inp, out, CW, CH, fps, L):
+    frames = max(1, int(L * fps))
+    return (cover_filter(inp, out + "f", None, CW, CH, fps) + ";"
+            f"[{out}f]scale={CW * 2}:{CH * 2},zoompan=z='1+0.06*on/{frames}':d=1:s={CW}x{CH}:fps={fps},"
+            f"trim=duration={L:.2f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[{out}]")
+
+
+def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
+    """Chọn chỗ chèn B-roll cho hợp lý:
+    - chỉ trong khoảng [start, lúc form hiện - form_gap] (không đè form / câu kết)
+    - rải đều, giữa 2 cảnh luôn thấy lại người nói ít nhất min_gap giây
+    - mỗi cảnh bắt đầu đúng đầu 1 từ (cắt theo nhịp nói, không cắt giữa chữ)
+    - lần lượt từng tệp trong Source, dùng lại tệp thì lấy đoạn khác của tệp đó.
+    Trả về [(file, info, t0, L, offset)]."""
+    if not fillers:
+        return []
+    L0 = float(bl.get("length", 2.0))
+    start = float(bl.get("start", 1.5))
+    end = (form_t if form_t is not None else new_dur - 1.0) - float(bl.get("form_gap", 0.35))
+    end = min(end, new_dur - 0.6)
+    gap = float(bl.get("min_gap", 0.6))
+    spacing = max(L0 + gap, float(bl.get("every", 0) or 0))
+    if end - start < L0 * 0.75:
+        return []
+    n = 1 + int(max(0.0, end - start - L0) // spacing + 1e-6)
+    n = max(1, min(n, int(bl.get("max", 12))))
+    step = (end - start - L0) / (n - 1) if n > 1 else 0.0
+    # chỗ ngừng nói (giữa 2 từ cách nhau >= 0.12s): cắt vào / ra B-roll ở đây cho êm như video mẫu
+    ws = sorted(words, key=lambda w: w["s"])
+    pauses = [(a["e"] + b["s"]) / 2 for a, b in zip(ws, ws[1:]) if b["s"] - a["e"] >= 0.12]
+    onsets = [w["s"] for w in ws]
+    Lmin, Lmax = max(1.2, L0 * 0.75), L0 * 1.3
+
+    def near(pts, t, lo, hi, win):
+        c = [p for p in pts if lo <= p <= hi and abs(p - t) <= win]
+        return min(c, key=lambda p: abs(p - t)) if c else None
+
+    out, prev_end, used = [], -1e9, {}
+    for k in range(n):
+        t = start + k * step
+        lo = max(prev_end + gap, start - 0.3)
+        t = (near(pauses, t, lo, end - Lmin, 0.5) or near(onsets, t, lo, end - Lmin, 0.4) or max(t, lo))
+        te = near(pauses, t + L0, t + Lmin, min(end, t + Lmax), 0.6) or min(end, t + L0)
+        L = te - t
+        f, fi = fillers[k % len(fillers)]
+        if fi["kind"] == "image":
+            L = min(L, float(bl.get("image_length", L0)))
+        elif fi.get("duration", 0) and fi["duration"] < L:
+            L = max(1.0, fi["duration"])
+        if L < 0.8:
+            break
+        rnd = used.get(f, 0)
+        used[f] = rnd + 1
+        off = 0.0
+        if fi["kind"] == "video":
+            dur = fi.get("duration") or 0.0
+            skip = float(bl.get("skip_start", 0.3))
+            room = dur - L - skip
+            off = skip + (rnd * L) % room if room > 0 else max(0.0, dur - L)
+        out.append((f, fi, round(t, 3), round(L, 3), round(off, 3)))
+        prev_end = t + L
+    return out
+
+
 def strip_accents(s):
     s = unicodedata.normalize("NFD", s.lower()).replace("đ", "d")
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
@@ -687,7 +774,8 @@ def _f(x):
 
 def _fmt(v):
     # Di viết số kiểu "12.5 Ty", "4.2x21m" (dấu chấm) trong các video đã duyệt
-    return f"{v:.1f}".rstrip("0").rstrip(".")
+    # giữ 2 số lẻ khi có (5.85 Ty không được thành 5.8 Ty)
+    return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
 def find_highlights(words):
@@ -881,6 +969,95 @@ def fit_size(text, size, max_w=980):
     return int(size * min(1.0, max_w / est)) if est > 0 else size
 
 
+def _text_w(cfg, font_names, size, text):
+    """Bề rộng chữ (px) như libass vẽ với \\fs{size} (libass lấy cỡ = ascent + descent của font)."""
+    try:
+        import extras
+        fp = extras.find_font(cfg.get("_fonts_dirs") or [FONTS_DIR], font_names)
+        if fp:
+            from PIL import ImageFont
+            f = ImageFont.truetype(fp, size)
+            a, d = f.getmetrics()
+            return f.getlength(text) * size / max(1, a + d)
+    except Exception:  # noqa: BLE001
+        pass
+    return len(text) * size * 0.45
+
+
+def _fit_fs(cfg, font_names, size, text, max_w):
+    w = _text_w(cfg, font_names, size, text)
+    return int(size * min(1.0, max_w / w)) if w > 0 else size
+
+
+def _title_sieu_ngan(ev, tl, ys, title_end, W, tit, rep, price, cfg, info):
+    """3 dòng tiêu đề kiểu 'Video siêu ngắn' Di duyệt:
+    📍 TÊN ĐƯỜNG • QUẬN (trắng, ghim đỏ) / ĐIỂM MẠNH (to, vàng phát sáng, font đứng Anton) /
+    ngang x dài • tầng • GIÁ (trắng, giá vàng phát sáng). Vào: hiện dần → bật to → quét trái sang phải;
+    ra: thu nhỏ biến mất ngay trước form."""
+    fonts = tit.get("fonts") or {}
+    f1 = fonts.get("line1", "Be Vietnam Pro Black")
+    f2 = fonts.get("hook", "Anton")
+    f3 = fonts.get("line3", "Be Vietnam Pro Black")
+    k1 = (fonts.get("line1_file") or "BeVietnamPro-Black.ttf",)
+    k2 = (fonts.get("hook_file") or "Anton-Regular.ttf", "Anton")
+    k3 = (fonts.get("line3_file") or "BeVietnamPro-Black.ttf",)
+    s1, s2, s3 = (int(x) for x in (tit.get("sizes") or [74, 172, 82]))
+    yel = ass_color(tit.get("accent", "#FFE000"))
+    wh = ass_color(tit.get("color", "#FFFFFF"))
+    glow = ass_color(tit.get("glow", "#FFD000"))
+    dur = int(max(0.5, title_end) * 1000)
+    out_ms = 220
+
+    def outro(t0):
+        a = max(0, dur - int(t0 * 1000) - out_ms)
+        return f"\\t({a},{a + out_ms},\\fscx10\\fscy10\\alpha&HFF&)"
+
+    dark = "\\bord4\\shad3\\3c&H00101010&\\4c&H70000000&"
+    halo = f"\\bord16\\blur14\\shad0\\3c{glow}\\3a&H70&"
+    for i, raw in enumerate(tl[:3]):
+        txt = apply_replace(ass_escape(raw), rep)
+        y = ys[i] if i < len(ys) else ys[-1] + 125 * (i - len(ys) + 1)
+        if i == 0:
+            t0 = 0.05
+            r = max(8, int(s1 * 0.22))
+            size = _fit_fs(cfg, k1, s1, txt, 1000 - 3 * r)
+            tw = _text_w(cfg, k1, size, txt)
+            info["title"].append(t0)
+            # ghim đỏ vẽ bằng ASS, nằm liền trước chữ (không cần emoji)
+            pin = (f"m {r * 1.4:.0f} 0 b {r * 2.8:.0f} 0 {r * 2.8:.0f} {r * 1.9:.0f} {r * 1.4:.0f} {r * 3.2:.0f} "
+                   f"b 0 {r * 1.9:.0f} 0 0 {r * 1.4:.0f} 0")
+            ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+               f"{{\\an5\\pos({W // 2},{y})\\fn{f1}\\fs{size}\\c{wh}{dark}"
+               f"\\fad(250,0){outro(t0)}}}{{\\c&H3030F0&\\bord2\\p1\\pbo{-int(r * 0.4)}}}{pin}"
+               f"{{\\p0\\c{wh}\\bord4}}  {txt}")
+        elif i == 1:
+            t0 = 0.3
+            size = _fit_fs(cfg, k2, s2, txt, 1000)
+            info["title"].append(t0)
+            pop = "\\fscx20\\fscy20\\t(0,180,\\fscx110\\fscy110)\\t(180,300,\\fscx100\\fscy100)"
+            for layer, look in ((2, halo + "\\1a&HFF&"), (3, dark)):
+                ev(f"Dialogue: {layer},{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+                   f"{{\\an5\\pos({W // 2},{y})\\fn{f2}\\fs{size}\\c{yel}{look}{pop}{outro(t0)}}}{txt}")
+        else:
+            t0 = 0.5
+            pr = apply_replace(ass_escape(price), rep) if price and raw.endswith(price) else ""
+            head = txt[: len(txt) - len(pr)].rstrip() if pr else txt
+            size = _fit_fs(cfg, k3, s3, txt + "  ", 980)
+            psize = int(size * 1.12)
+            tw = _text_w(cfg, k3, size, head + "  ") + (_text_w(cfg, k3, psize, pr) if pr else 0)
+            x0 = int(W / 2 - tw / 2) - 14
+            x1 = int(W / 2 + tw / 2) + 24
+            wipe = (f"\\clip({x0},{y - 130},{x0 + 1},{y + 130})"
+                    f"\\t(0,550,\\clip({x0},{y - 130},{x1},{y + 130}))")
+            body = f"{{\\c{wh}}}{head}  " + (f"{{\\c{yel}\\fs{psize}}}{pr}" if pr else "")
+            if pr:   # quầng sáng vàng chỉ sau phần giá
+                gbody = f"{{\\alpha&HFF&}}{head}  {{\\alpha&H00&\\1a&HFF&\\fs{psize}}}{pr}"
+                ev(f"Dialogue: 2,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+                   f"{{\\an5\\pos({W // 2},{y})\\fn{f3}\\fs{size}{halo}{wipe}{outro(t0)}}}{gbody}")
+            ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+               f"{{\\an5\\pos({W // 2},{y})\\fn{f3}\\fs{size}{dark}{wipe}{outro(t0)}}}{body}")
+
+
 def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
     """quiet: các khoảng (t0, t1) đang hiện khung giá / thẻ / bản đồ -> không phụ đề, không chữ nhấn.
     Trả về mốc giờ để đặt SFX: {"title": [...], "emphasis": [...]}."""
@@ -914,6 +1091,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
 
     # Tiêu đề mở đầu
     tl = list(tit.get("lines") or [])
+    title_price = ""
     if tit.get("enabled") and tit.get("auto") and not tl:
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
@@ -934,26 +1112,34 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
             price = f"{_fmt(pr['value'])} Ty" if tit.get("exact_price") else f"Nhỉnh {int(math.floor(pr['value']))} Ty"
         t3 = " • ".join(x for x in [dims, fl, price] if x)
         strong = next((h["text"] for h in highlights if h["kind"] == "strong"), "")
-        # dòng giữa = điểm mạnh nhất của căn: ưu tiên tin đăng trong Drive, rồi lời nói, rồi câu mặc định
-        hook = tit.get("hook", "") or strong or strong_point(words) or tit.get("hook_fallback", "")
+        land = next((h["text"] for h in highlights if h["kind"] == "landmark"), "")
+        top_strong = strong if re.search(r"MẶT TIỀN|CĂN GÓC|MẶT PHỐ", strong) else ""
+        # dòng giữa = điểm mạnh nhất của căn: ưu tiên tin đăng trong Drive (mặt tiền > tiện ích kế bên
+        # như "KẾ BÊN AEON TÂN PHÚ" > hẻm...), rồi lời nói, rồi câu mặc định
+        hook = (tit.get("hook", "") or top_strong or land or strong or strong_point(words)
+                or tit.get("hook_fallback", ""))
         tl = [x for x in [loc, hook, t3] if x]
+        title_price = price
     if tit.get("enabled") and tl:
         title_end = min(float(tit.get("duration", 5)), duration - 0.5)
         if tit.get("until_form"):
             # Kiểu "Video siêu ngắn": 3 dòng tiêu đề hiện xuyên suốt tới lúc form hiện ra
             title_end = (form_t if form_t else duration) - 0.05
         ys = tit.get("y") or [460, 590, 715]
-        for i, txt in enumerate(tl[:3]):
-            txt = apply_replace(ass_escape(txt), rep)
-            y = ys[i] if i < len(ys) else ys[-1] + 125 * (i - len(ys) + 1)
-            size = fit_size(txt, tit["size"])
-            col = ass_color(tit["accent"]) if i == 1 else ass_color(tit["color"])
-            t0 = 0.05 + i * 0.35
-            if i == 0:
-                info["title"].append(t0)
-            ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
-               f"{{\\an5\\pos({W // 2},{y})\\fs{size}\\c{col}\\fad(200,250)"
-               f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
+        if tit.get("style") == "sieu_ngan":
+            _title_sieu_ngan(ev, tl, ys, title_end, W, tit, rep, title_price, cfg, info)
+        else:
+            for i, txt in enumerate(tl[:3]):
+                txt = apply_replace(ass_escape(txt), rep)
+                y = ys[i] if i < len(ys) else ys[-1] + 125 * (i - len(ys) + 1)
+                size = fit_size(txt, tit["size"])
+                col = ass_color(tit["accent"]) if i == 1 else ass_color(tit["color"])
+                t0 = 0.05 + i * 0.35
+                if i == 0:
+                    info["title"].append(t0)
+                ev(f"Dialogue: 3,{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+                   f"{{\\an5\\pos({W // 2},{y})\\fs{size}\\c{col}\\fad(200,250)"
+                   f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
     if emp.get("enabled"):
@@ -1133,10 +1319,13 @@ def stage_mask(S, cfg, W, H, FPS, tmp, log):
     for i, (f, fi) in enumerate(S["fillers"]):
         try:
             if fi["kind"] == "video":
-                L = min(fi["duration"] or 12.0, float(mk.get("broll_max_sec", 12)))
+                L = min(fi["duration"] or 12.0, float(mk.get("broll_max_sec", 20)))
                 norm = os.path.join(tmp, f"fill{i}.mp4")
+                cg = card_geom(cfg)
+                vf = (cover_filter("0:v", "fv", fi["video"], cg[2], cg[3], FPS) if cg
+                      else fit_filter("0:v", "fv", fi["video"], W, H, FPS))
                 run(["ffmpeg", "-y", "-v", "error", "-t", f"{L:.2f}", "-i", f, "-filter_complex",
-                     fit_filter("0:v", "fv", fi["video"], W, H, FPS), "-map", "[fv]", "-an",
+                     vf, "-map", "[fv]", "-an",
                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", norm], log)
                 dst = os.path.join(tmp, f"fill{i}_mask.mp4")
                 n = extras.mask_video(norm, dst, dict(mk, boxes=[], every=max(0.5, float(mk.get("every", 0.25)))),
@@ -1205,17 +1394,22 @@ def stage_broll(workdir, log):
     else:
         base = aroll
         if bl.get("enabled", True) and fillers:
-            t = float(bl.get("start", 3.0))
-            k = 0
-            while t + float(bl["length"]) < new_dur - 1.5 and k < 60:
-                f, fi = fillers[k % len(fillers)]
-                L = float(bl["length"]) if fi["kind"] == "video" else float(bl.get("image_length", 2.1))
-                if fi["kind"] == "video" and fi["duration"] < L:
-                    L = max(1.0, fi["duration"])
-                overlays.append((f, fi, t, L, (k // len(fillers)) * L))
-                t += float(bl["every"])
-                k += 1
-            log(f"Chèn {len(overlays)} cảnh trám vào video")
+            if bl.get("placement", "smart") == "every":
+                t = float(bl.get("start", 3.0))
+                k = 0
+                while t + float(bl["length"]) < new_dur - 1.5 and k < 60:
+                    f, fi = fillers[k % len(fillers)]
+                    L = float(bl["length"]) if fi["kind"] == "video" else float(bl.get("image_length", 2.1))
+                    if fi["kind"] == "video" and fi["duration"] < L:
+                        L = max(1.0, fi["duration"])
+                    overlays.append((f, fi, t, L, (k // len(fillers)) * L))
+                    t += float(bl["every"])
+                    k += 1
+            else:
+                form_t = form_time(S["new_words"], new_dur, cfg)
+                overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log)
+            log(f"Chèn {len(overlays)} cảnh trám vào video: " +
+                ", ".join(f"{os.path.basename(o[0])} {o[2]:.1f}–{o[2] + o[3]:.1f}s" for o in overlays))
     S.update(base=base, overlays=overlays)
     _save(workdir, S)
 
@@ -1302,17 +1496,31 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
     cur = "b0"
     idx = 2
+    cg = card_geom(cfg)
+    if cg and overlays:
+        # nền khi hiện thẻ B-roll: chính video người nói, làm mờ + tối nhẹ
+        cd = cfg["broll"].get("card") or {}
+        bb = max(1, int(cd.get("bg_blur", 10)))
+        dim = float(cd.get("bg_dim", 0.04))
+        en = "+".join(f"between(t,{t0:.3f},{t0 + L:.3f})" for _, _, t0, L, _ in overlays)
+        fg.append(f"[b0]split[b0m][b0c];[b0c]scale={W // 4}:{H // 4},boxblur={bb}:2,"
+                  f"eq=brightness={-dim:.3f},scale={W}:{H},setsar=1[b0bl]")
+        fg.append(f"[b0m][b0bl]overlay=0:0:enable='{en}'[b0x]")
+        cur = "b0x"
     for j, (f, fi, t0, L, off) in enumerate(overlays):
         if fi["kind"] == "image":
             ins += ["-loop", "1", "-t", f"{L:.2f}", "-i", f]
-            fg.append(image_filter(f"{idx}:v", f"q{j}", f, W, H, FPS, L))
+            fg.append(card_image_filter(f"{idx}:v", f"q{j}", cg[2], cg[3], FPS, L) if cg
+                      else image_filter(f"{idx}:v", f"q{j}", f, W, H, FPS, L))
             fg.append(f"[q{j}]setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
         else:
             off = off % max(0.01, fi["duration"] - L) if fi["duration"] > L else 0
             ins += ["-ss", f"{off:.2f}", "-t", f"{L:.2f}", "-i", f]
-            fg.append(fit_filter(f"{idx}:v", f"p{j}", fi["video"], W, H, FPS))
+            fg.append(cover_filter(f"{idx}:v", f"p{j}", fi["video"], cg[2], cg[3], FPS) if cg
+                      else fit_filter(f"{idx}:v", f"p{j}", fi["video"], W, H, FPS))
             fg.append(f"[p{j}]trim=duration={L:.2f},setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
-        fg.append(f"[{cur}][o{j}]overlay=enable='between(t,{t0:.3f},{t0 + L:.3f})':eof_action=pass[c{j}]")
+        pos = f"{cg[0]}:{cg[1]}" if cg else "0:0"
+        fg.append(f"[{cur}][o{j}]overlay={pos}:enable='between(t,{t0:.3f},{t0 + L:.3f})':eof_action=pass[c{j}]")
         cur = f"c{j}"
         idx += 1
     g = cfg["grade"]
@@ -1349,11 +1557,26 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         cur = f"cc{j}"
         idx += 1
     if form_t is not None:
-        ins += ["-loop", "1", "-i", form_png]
-        fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.35:alpha=1[fm]")
-        fg.append(f"[{cur}][fm]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
+        frame_png = form_png.replace(".png", "_frame.png")
+        if cfg["form"].get("animate", True) and os.path.exists(frame_png):
+            # giống mẫu: khung hiện trước (quét từ giữa ra), chữ hiện sau 0.3s, rồi chữ hơi bật lên
+            txt_png = extras.form_text_layer(form_png, frame_png, form_png.replace(".png", "_text.png"))
+            ins += ["-loop", "1", "-i", frame_png]
+            fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.3:alpha=1[fmf]")
+            fg.append(f"[{cur}][fmf]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo1]")
+            idx += 1
+            t2 = form_t + 0.3
+            ins += ["-loop", "1", "-i", txt_png]
+            fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={t2:.3f}:d=0.3:alpha=1[fmt]")
+            fg.append(f"[fmo1][fmt]overlay=0:'if(lt(t-{t2:.3f},0.3),18*(1-(t-{t2:.3f})/0.3),0)':"
+                      f"enable='gte(t,{t2:.3f})':shortest=1[fmo]")
+            idx += 1
+        else:
+            ins += ["-loop", "1", "-i", form_png]
+            fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.35:alpha=1[fm]")
+            fg.append(f"[{cur}][fm]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
+            idx += 1
         cur = "fmo"
-        idx += 1
     lg = cfg["logo"]
     if lg.get("file") and not os.path.isabs(lg["file"]) and os.path.exists(os.path.join(HERE, lg["file"])):
         lg["file"] = os.path.join(HERE, lg["file"])

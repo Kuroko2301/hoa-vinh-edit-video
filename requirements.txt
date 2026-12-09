@@ -1,10 +1,10 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-python-multipart==0.0.20
-faster-whisper==1.1.1
-gdown==5.2.0
-pillow==11.1.0
-numpy<2.3
-pillow-heif==0.21.0
-rapidocr_onnxruntime==1.2.3
-opencv-python-headless==4.10.0.84
+# Cập nhật 09/12/2026 lên bản mới nhất
+faster-whisper==1.2.1
+gdown==6.5.2
+pillow==13.0.0
+numpy==2.5.5
+pillow-heif==1.9.0
+# OCR che số nhà / biển số / SĐT (bản mới thay cho rapidocr_onnxruntime cũ, code vẫn đọc được bản cũ)
+rapidocr==3.10.1
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
