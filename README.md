@@ -19,3 +19,7 @@ Web edit video dọc tự động, chạy miễn phí:
 - Che số nhà / biển số xe / số điện thoại: OCR mới (rapidocr 3), phân loại SĐT / biển số / số nhà,
   bám theo vật khi máy quay lia hoặc xe chạy.
 - Whisper `large-v3-turbo` (nghe tiếng Việt chuẩn hơn, nhanh hơn medium), thư viện và GitHub Actions bản mới nhất.
+- **Sửa giọng nói sai thông số** (`voice_fix`, `voice.py`): so lời nói với tin đăng (giá, tầng, phòng ngủ,
+  ngang, dài, diện tích); chỗ nói sai được đọc lại bằng giọng nhái từ chính video (VieNeu-TTS v3 Turbo, CPU),
+  web tự nghe lại bằng Whisper, chưa rõ thì tạo lại tối đa 5 lần, không đạt thì giữ giọng gốc.
+  Bản B-roll đặt cảnh trám che miệng đúng chỗ đã sửa (`voice_fix.cover`).

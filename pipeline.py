@@ -69,6 +69,9 @@ DEFAULTS = {
                   "accent": "#FF7D12", "items": ["dims", "area", "floors", "rooms"], "min_items": 2, "font": ""},
     "map": {"enabled": False, "duration": 3.5, "y": 900, "size": 920, "zoom": 0,
             "city": "Thành phố Hồ Chí Minh", "pin_color": "#FF3B3B", "label_bg": "#FF7D12", "font": ""},
+    # Sửa giọng khi nói sai thông số so với tin đăng (voice.py, VieNeu-TTS nhái giọng từ chính video)
+    "voice_fix": {"enabled": False, "kinds": ["price", "floors", "rooms", "width", "length", "area"],
+                  "price_style": "short", "max_fixes": 5, "ref_sec": 7.8, "cover": True, "tries": 5},
     "sfx": {"enabled": False, "volume_db": -10, "max_per_10s": 3, "min_gap": 0.6, "gain": {}},
     "form": {
         "enabled": False, "trigger": ["mọi thông tin", "thông tin chi tiết", "liên hệ vinh"],
@@ -483,7 +486,7 @@ def card_image_filter(inp, out, CW, CH, fps, L):
             f"trim=duration={L:.2f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[{out}]")
 
 
-def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
+def plan_broll(words, new_dur, form_t, fillers, bl, log=print, force=None):
     """Chọn chỗ chèn B-roll cho hợp lý:
     - chỉ trong khoảng [start, lúc form hiện - form_gap] (không đè form / câu kết)
     - rải đều, giữa 2 cảnh luôn thấy lại người nói ít nhất min_gap giây
@@ -499,9 +502,10 @@ def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
     gap = float(bl.get("min_gap", 0.6))
     spacing = max(L0 + gap, float(bl.get("every", 0) or 0))
     if end - start < L0 * 0.75:
-        return []
-    n = 1 + int(max(0.0, end - start - L0) // spacing + 1e-6)
-    n = max(1, min(n, int(bl.get("max", 12))))
+        n = 0
+    else:
+        n = 1 + int(max(0.0, end - start - L0) // spacing + 1e-6)
+        n = max(1, min(n, int(bl.get("max", 12))))
     step = (end - start - L0) / (n - 1) if n > 1 else 0.0
     # chỗ ngừng nói (giữa 2 từ cách nhau >= 0.12s): cắt vào / ra B-roll ở đây cho êm như video mẫu
     ws = sorted(words, key=lambda w: w["s"])
@@ -514,9 +518,29 @@ def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
         return min(c, key=lambda p: abs(p - t)) if c else None
 
     out, prev_end, used = [], -1e9, {}
+    # chỗ bắt buộc phủ B-roll (vd che miệng chỗ đã sửa giọng): đặt trước, cảnh khác né ra
+    forced = []
+    for k, (a, b) in enumerate(force or []):
+        a, b = max(0.0, a - 0.25), min(new_dur, b + 0.25)
+        if b - a < 0.8:
+            b = min(new_dur, a + 0.8)
+        forced.append((a, b))
+    for k, (a, b) in enumerate(forced):
+        f, fi = fillers[(n + k) % len(fillers)]
+        rnd = used.get(f, 0)
+        used[f] = rnd + 1
+        L = b - a
+        off = 0.0
+        if fi["kind"] == "video":
+            dur = fi.get("duration") or 0.0
+            room = dur - L - float(bl.get("skip_start", 0.3))
+            off = float(bl.get("skip_start", 0.3)) + (rnd * L) % room if room > 0 else max(0.0, dur - L)
+        out.append((f, fi, round(a, 3), round(L, 3), round(off, 3)))
     for k in range(n):
         t = start + k * step
         lo = max(prev_end + gap, start - 0.3)
+        if any(t < b + gap and t + L0 > a - gap for a, b in forced):
+            continue
         t = (near(pauses, t, lo, end - Lmin, 0.5) or near(onsets, t, lo, end - Lmin, 0.4) or max(t, lo))
         te = near(pauses, t + L0, t + Lmin, min(end, t + Lmax), 0.6) or min(end, t + L0)
         L = te - t
@@ -527,6 +551,8 @@ def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
             L = max(1.0, fi["duration"])
         if L < 0.8:
             break
+        if any(t < b + gap and t + L > a - gap for a, b in forced):
+            continue
         rnd = used.get(f, 0)
         used[f] = rnd + 1
         off = 0.0
@@ -537,6 +563,7 @@ def plan_broll(words, new_dur, form_t, fillers, bl, log=print):
             off = skip + (rnd * L) % room if room > 0 else max(0.0, dur - L)
         out.append((f, fi, round(t, 3), round(L, 3), round(off, 3)))
         prev_end = t + L
+    out.sort(key=lambda o: o[2])
     return out
 
 
@@ -1295,8 +1322,25 @@ def stage_cut(workdir, log):
         run(["ffmpeg", "-y", "-v", "error", "-i", voice, "-filter_complex_script", fgf,
              "-map", "[ac]", "-ar", "48000", "-ac", "2", voice_wav], log)
     new_dur = probe(voice_wav)["duration"]
+    fixes = []
+    vf = cfg.get("voice_fix") or {}
+    if vf.get("enabled") and S.get("facts") and new_words:
+        try:
+            import voice
+            def check(a16):
+                from faster_whisper import WhisperModel
+                name = cfg["whisper"].get("model", "medium")
+                if name not in _MODELS:
+                    _MODELS.clear()
+                    _MODELS[name] = WhisperModel(name, device="cpu", compute_type="int8",
+                                                 cpu_threads=max(1, os.cpu_count() or 2))
+                segs, _ = _MODELS[name].transcribe(a16, language=cfg["whisper"].get("language", "vi"), beam_size=5)
+                return " ".join(x.text for x in segs)
+            fixes = voice.apply_fixes(new_words, S["facts"], voice_wav, vf, tmp, log, check)
+        except Exception as e:  # noqa: BLE001
+            log(f"CẢNH BÁO: sửa giọng bị lỗi, giữ nguyên giọng gốc ({e})")
     S.update(segs=segs, new_words=new_words, new_dur=new_dur, is_video=is_video,
-             voice_wav=voice_wav, aroll=aroll)
+             voice_wav=voice_wav, aroll=aroll, voice_fixes=fixes)
     _save(workdir, S)
 
 
@@ -1407,7 +1451,9 @@ def stage_broll(workdir, log):
                     k += 1
             else:
                 form_t = form_time(S["new_words"], new_dur, cfg)
-                overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log)
+                force = [(a, b) for a, b, _, _ in S.get("voice_fixes") or []] \
+                    if (cfg.get("voice_fix") or {}).get("cover", True) else []
+                overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log, force)
             log(f"Chèn {len(overlays)} cảnh trám vào video: " +
                 ", ".join(f"{os.path.basename(o[0])} {o[2]:.1f}–{o[2] + o[3]:.1f}s" for o in overlays))
     S.update(base=base, overlays=overlays)
