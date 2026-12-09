@@ -1,0 +1,390 @@
+"""Sửa GIỌNG khi người review nói sai thông số so với tin đăng (skill.json "voice_fix").
+
+Cách làm:
+1. Tìm trong lời nói (Whisper, đã cắt) các cụm số: giá "5 tỷ 8", "5 tầng", "8 phòng ngủ",
+   "ngang 4 mét 3", "dài 12", "49 mét vuông".
+2. So với thông tin căn đọc từ tin đăng (houseinfo). Chỉ sửa khi CHẮC là khác
+   (số đọc kiểu "43" = 4.3, "5 tỷ 8 50" = 5.85 đều coi là đúng).
+3. Tạo câu đúng bằng giọng nhái từ chính video (VieNeu-TTS, chạy CPU, miễn phí),
+   co giãn cho vừa chỗ cũ, chỉnh to nhỏ bằng giọng gốc rồi thay vào.
+4. Trả về các khoảng đã thay để pipeline đặt B-roll che miệng (nếu skill bật cover).
+
+Không bao giờ đọc số nhà / số điện thoại.
+"""
+import os
+import re
+import subprocess
+
+import numpy as np
+
+SR = 48000
+NUMW = r"\d+(?:[.,]\d+)?"
+
+
+def _f(x):
+    return float(str(x).replace(",", "."))
+
+
+def _fmt(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+# ------------------------------------------------------------- tìm số nói ----
+def _tokens(words):
+    text, spans = "", []
+    for w in words:
+        a = len(text)
+        text += w["w"] + " "
+        spans.append((a, a + len(w["w"])))
+    return text, spans
+
+
+def _widx(spans, pos, end=False):
+    for i, (a, b) in enumerate(spans):
+        if (pos < b if not end else pos <= b):
+            return i
+    return len(spans) - 1
+
+
+def _scaled_eq(spoken, truth, tol=0.011):
+    """'43' nói cho 4.3, '850' cho .85 ... coi là bằng nhau."""
+    for k in (1, 10, 100, 1000):
+        if abs(spoken / k - truth) <= tol * max(1.0, truth / 10):
+            return True
+    return False
+
+
+def spoken_facts(words):
+    """[(kind, i0, i1, [các cách hiểu giá trị], câu nói)] theo chỉ số từ trong words."""
+    text, spans = _tokens(words)
+    low = text.lower()
+    out = []
+
+    def add(kind, m, vals):
+        i0, i1 = _widx(spans, m.start()), _widx(spans, m.end() - 1, end=True)
+        out.append({"kind": kind, "i0": i0, "i1": i1, "vals": vals, "said": text[m.start():m.end()].strip()})
+
+    # giá: "5 tỷ", "5 tỷ 8", "5 tỷ 850", "5 tỷ 8 50", "5 tỷ rưỡi", "5,85 tỷ"
+    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(?:tỷ|tỉ|tỏi)((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?", low):
+        base = _f(m.group(1))
+        tail = re.findall(r"\d{1,3}", m.group(2) or "")
+        vals = {base}
+        if "rưỡi" in m.group(0):
+            vals.add(base + 0.5)
+        digits = ""
+        for t in tail:   # "8" -> .8 ; "8 50" -> .85 ; "850" -> .85
+            digits += t
+            vals.add(base + int(digits) / (10 ** len(digits)))
+            vals.add(base + int(t) / (10 ** len(t)))
+        add("price", m, sorted(vals))
+    for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:tầng|lầu)\b", low):
+        add("floors", m, [int(m.group(1))])
+    for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:phòng ngủ|pn\b|phòng\b)", low):
+        add("rooms", m, [int(m.group(1))])
+    for m in re.finditer(r"ngang\s*(\d{1,3})(?![\d])(?:\s*(?:mét|m)\s*(\d{1,2})|[.,](\d{1,2}))?(?:\s*(?:mét|m))?", low):
+        a = int(m.group(1))
+        frac = m.group(2) or m.group(3)
+        vals = [a + int(frac) / (10 ** len(frac))] if frac else [a]
+        add("width", m, vals)
+    for m in re.finditer(r"(?:dài|sâu)\s*(\d{1,3})(?![\d])(?:\s*(?:mét|m)\s*(\d{1,2})|[.,](\d{1,2}))?(?:\s*(?:mét|m))?", low):
+        a = int(m.group(1))
+        frac = m.group(2) or m.group(3)
+        vals = [a + int(frac) / (10 ** len(frac))] if frac else [a]
+        add("length", m, vals)
+    for m in re.finditer(r"(" + NUMW + r")\s*(?:m2|m²|mét vuông)", low):
+        add("area", m, [_f(m.group(1))])
+    out.sort(key=lambda x: x["i0"])
+    return out
+
+
+def _truth(kind, F):
+    if kind == "price":
+        return F.get("price")
+    if kind == "floors":
+        return F.get("floors")
+    if kind == "rooms":
+        return F.get("rooms")
+    if kind == "width":
+        return (F.get("dims") or (None, None))[0]
+    if kind == "length":
+        return (F.get("dims") or (None, None))[1]
+    if kind == "area":
+        return F.get("area")
+    return None
+
+
+def say(kind, v, style="short"):
+    """Câu đúng để đọc lại (chữ số để VieNeu tự đọc thành lời)."""
+    if kind == "price":
+        whole = int(v)
+        frac = round((v - whole) * 1000)
+        if frac == 0:
+            return f"{whole} tỷ"
+        if style == "short" and frac % 10 == 0 and frac >= 100:
+            s = str(frac).rstrip("0")
+            return f"{whole} tỷ {s}"           # 5.85 -> "5 tỷ 85" (kiểu nói của người review)
+        return f"{whole} tỷ {frac} triệu"
+    if kind == "floors":
+        return f"{int(v)} tầng"
+    if kind == "rooms":
+        return f"{int(v)} phòng ngủ"
+    if kind in ("width", "length"):
+        lead = "ngang" if kind == "width" else "dài"
+        whole = int(v)
+        frac = round((v - whole) * 10)
+        return f"{lead} {whole} mét {frac}" if frac else f"{lead} {whole} mét"
+    if kind == "area":
+        return f"{_fmt(v)} mét vuông"
+    return ""
+
+
+def find_fixes(words, F, vcfg):
+    kinds = vcfg.get("kinds") or ["price", "floors", "rooms", "width", "length", "area"]
+    fixes = []
+    for sp in spoken_facts(words):
+        if sp["kind"] not in kinds:
+            continue
+        t = _truth(sp["kind"], F)
+        if t is None:
+            continue
+        if any(_scaled_eq(float(v), float(t)) for v in sp["vals"]):
+            continue
+        # giá nói tròn "hơn 5 tỷ" / "5 tỷ" mà tin đăng 5.85: cố ý nói tròn, không sửa
+        if sp["kind"] == "price" and len(sp["vals"]) == 1 and int(sp["vals"][0]) == int(t) \
+                and float(sp["vals"][0]).is_integer():
+            continue
+        sp = dict(sp, truth=t, text=say(sp["kind"], t, vcfg.get("price_style", "short")))
+        fixes.append(sp)
+    return fixes[: int(vcfg.get("max_fixes", 5))]
+
+
+# --------------------------------------------------------------- âm thanh ----
+def _read(path, sr=SR, ch=1):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", str(ch), "-ar", str(sr), "-"],
+                         capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, np.float32).copy()
+    return a.reshape(-1, ch) if ch > 1 else a
+
+
+def _write(path, a, sr=SR):
+    ch = a.shape[1] if a.ndim > 1 else 1
+    p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ac", str(ch), "-ar", str(sr), "-i", "-",
+                        "-c:a", "pcm_s16le", path], input=np.ascontiguousarray(a, np.float32).tobytes(),
+                       capture_output=True)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.decode()[-400:])
+
+
+def _trim_silence(a, sr=SR, thr_db=-50):
+    if len(a) == 0:
+        return a
+    win = int(sr * 0.01)
+    n = len(a) // win
+    if n == 0:
+        return a
+    e = np.sqrt((a[: n * win].reshape(n, win) ** 2).mean(1) + 1e-12)
+    on = np.where(20 * np.log10(e) > thr_db)[0]
+    if len(on) == 0:
+        return a
+    return a[max(0, on[0] - 4) * win: min(n, on[-1] + 6) * win]   # chừa 40–60ms, không cắt mất phụ âm cuối
+
+
+def _tempo(a, factor, tmp):
+    """Co giãn tốc độ (giữ cao độ) bằng ffmpeg atempo."""
+    if abs(factor - 1) < 0.02:
+        return a
+    src, dst = os.path.join(tmp, "vf_in.wav"), os.path.join(tmp, "vf_out.wav")
+    _write(src, a)
+    chain = []
+    f = factor
+    while f > 2.0:
+        chain.append("atempo=2.0")
+        f /= 2.0
+    while f < 0.5:
+        chain.append("atempo=0.5")
+        f /= 0.5
+    chain.append(f"atempo={f:.4f}")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-af", ",".join(chain), dst], check=True)
+    return _read(dst)
+
+
+def pick_reference(words, voice_wav, avoid, tmp, sec=(4.0, 8.0)):
+    """Lấy 1 đoạn nói liền mạch 4–8 giây (không trùng chỗ sai) làm mẫu giọng."""
+    best = None
+    i = 0
+    while i < len(words):
+        j = i
+        while j + 1 < len(words) and words[j + 1]["s"] - words[j]["e"] < 0.45 \
+                and words[j + 1]["e"] - words[i]["s"] <= sec[1]:
+            j += 1
+        s, e = words[i]["s"], words[j]["e"]
+        bad = any(s < b and e > a for a, b in avoid)
+        if not bad and e - s >= sec[0] and (best is None or e - s > best[1] - best[0]):
+            best = (s, e)
+        i = j + 1
+    if best is None:   # không có đoạn liền: lấy 8 giây đầu
+        best = (0.0, min(8.0, words[-1]["e"] if words else 8.0))
+    ref = os.path.join(tmp, "voice_ref.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, best[0] - 0.05):.3f}", "-to", f"{best[1] + 0.1:.3f}",
+                    "-i", voice_wav, "-ac", "1", "-ar", "44100", ref], check=True)
+    return ref, best
+
+
+def _patch(audio, fx, gen, tmp):
+    """Ghép tiếng mới vào bản sao của audio (stereo 48k). Trả về (audio mới, số mẫu đã chèn)."""
+    out = audio.copy()
+    D = fx["t1"] - fx["t0"]
+    room = fx["room"] - fx["t0"]
+    g = len(gen) / SR
+    # co giãn thật ít (0.9–1.2x) để giọng còn rõ; dài hơn thì lấn vào khoảng lặng phía sau,
+    # ngắn hơn thì để 1 nhịp nghỉ tự nhiên
+    target = min(max(D, g / 1.2), max(room, D)) if g > D else min(D, g / 0.9)
+    factor = min(1.2, max(0.9, g / max(0.2, target)))
+    gen = _tempo(gen, factor, tmp)
+    a0 = int(fx["t0"] * SR)
+    a1 = int(fx["t1"] * SR)
+    seg = out[a0:a1].mean(1)
+    rms_o = float(np.sqrt((seg ** 2).mean() + 1e-12))
+    rms_g = float(np.sqrt((gen ** 2).mean() + 1e-12))
+    gen = gen * min(4.0, rms_o / rms_g)
+    L = min(len(gen), max(a1, int(fx["room"] * SR)) - a0, len(out) - a0)
+    gen = gen[:L]
+    fade = int(0.012 * SR)
+    env = np.ones(L, np.float32)
+    if L > 2 * fade:
+        env[:fade] = np.linspace(0, 1, fade)
+        env[-fade:] = np.linspace(1, 0, fade)
+    cut_end = max(a1, a0 + L)
+    mute = np.ones(cut_end - a0, np.float32)
+    if len(mute) > 2 * fade:
+        mute[:fade] = np.linspace(1, 0, fade)
+        mute[fade:-fade] = 0
+        mute[-fade:] = np.linspace(0, 1, fade)
+    out[a0:cut_end] *= mute[:, None]
+    out[a0:a0 + L] += (gen * env)[:, None]
+    return out, L
+
+
+_DIG = {"không": 0, "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5, "sáu": 6,
+        "bảy": 7, "bẩy": 7, "tám": 8, "chín": 9, "mười": 10}
+
+
+def _words_to_digits(t):
+    """'sáu tầng' -> '6 tầng', 'mười hai' -> '12' (đủ dùng để kiểm số nhỏ)."""
+    toks = t.split()
+    out, i = [], 0
+    while i < len(toks):
+        w = toks[i].lower().strip(",.")
+        if w in _DIG:
+            v = _DIG[w]
+            nxt = toks[i + 1].lower().strip(",.") if i + 1 < len(toks) else ""
+            if toks[i][-1:] in ",.":
+                pass
+            elif w == "mười" and nxt in _DIG and _DIG[nxt] < 10:
+                v, i = 10 + _DIG[nxt], i + 1
+            elif v < 10 and nxt == "mươi":
+                n2 = toks[i + 2].lower().strip(",.") if i + 2 < len(toks) else ""
+                if n2 in _DIG and _DIG[n2] < 10 and toks[i + 1][-1:] not in ",.":
+                    v, i = v * 10 + _DIG[n2], i + 2
+                else:
+                    v, i = v * 10, i + 1
+            out.append(str(v) + ("," if toks[i].endswith(",") else ""))
+        else:
+            out.append(toks[i])
+        i += 1
+    return " ".join(out)
+
+
+def _verify(audio, fx, check):
+    """Nghe lại đoạn đã ghép (kèm 1.5s trước/sau) xem có đúng số mới không."""
+    a0 = max(0, int((fx["t0"] - 1.5) * SR))
+    a1 = min(len(audio), int((fx["room"] + 1.5) * SR))
+    mono = audio[a0:a1].mean(1)
+    try:
+        import soxr
+        a16 = soxr.resample(mono, SR, 16000).astype(np.float32)
+    except Exception:  # noqa: BLE001
+        a16 = mono[::3].astype(np.float32)
+    try:
+        heard = check(a16) or ""
+    except Exception:  # noqa: BLE001
+        return True
+    heard = _words_to_digits(heard)
+    ws = [{"w": x, "s": 0.0, "e": 0.0} for x in heard.replace(",", " , ").split()]
+    for sp in spoken_facts(ws):
+        if sp["kind"] == fx["kind"] and any(_scaled_eq(float(v), float(fx["truth"])) for v in sp["vals"]):
+            return True
+    # kiểu Whisper viết "5.85 tỷ" / "6 tầng" liền
+    want = {"price": r"tỷ|tỉ", "floors": r"tầng|lầu", "rooms": r"phòng", "width": r"ngang",
+            "length": r"dài|sâu", "area": r"vuông|m2|m²"}.get(fx["kind"], "")
+    num = _fmt(float(fx["truth"])).replace(".", "[.,]?")
+    return bool(re.search(num + r"\s*(" + want + ")", heard.lower()) or
+                re.search("(" + want + r")\s*" + num, heard.lower()))
+
+
+_TTS = None
+
+
+def _tts():
+    global _TTS
+    if _TTS is None:
+        from vieneu import Vieneu
+        _TTS = Vieneu()
+    return _TTS
+
+
+def synth(text, ref):
+    tts = _tts()
+    a = tts.infer(text, ref_audio=ref)
+    a = np.asarray(a, np.float32).reshape(-1)
+    sr = int(getattr(tts, "sample_rate", 0) or 48000)
+    if sr != SR:
+        import soxr
+        a = soxr.resample(a, sr, SR).astype(np.float32)
+    return a
+
+
+def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
+    """check(audio16k) -> chữ Whisper nghe được, để tự kiểm tra câu đã ghép (None = không kiểm)."""
+    """Sửa trực tiếp voice_wav. Trả về [(t0, t1, câu cũ, câu mới)]."""
+    fixes = find_fixes(words, F, vcfg)
+    if not fixes:
+        log("Sửa giọng: lời nói khớp tin đăng, không cần sửa")
+        return []
+    spans = []
+    for fx in fixes:
+        t0 = words[fx["i0"]]["s"]
+        t1 = words[fx["i1"]]["e"]
+        nxt = words[fx["i1"] + 1]["s"] if fx["i1"] + 1 < len(words) else t1 + 0.3
+        fx.update(t0=t0, t1=t1, room=max(t1, nxt - 0.03))
+        spans.append((t0 - 0.3, fx["room"] + 0.3))
+    ref, rs = pick_reference(words, voice_wav, spans, tmp, (4.0, min(7.8, float(vcfg.get("ref_sec", 7.8)))))
+    log(f"Sửa giọng: mẫu giọng lấy từ giây {rs[0]:.1f}–{rs[1]:.1f}")
+    audio = _read(voice_wav, SR, 2)
+    done = []
+    tries = max(1, int(vcfg.get("tries", 5)))
+    for fx in fixes:
+        best = None
+        for k in range(tries):
+            try:
+                gen = _trim_silence(synth(fx["text"], ref))
+            except Exception as e:  # noqa: BLE001
+                log(f"Sửa giọng: không tạo được giọng cho “{fx['text']}” ({e})")
+                break
+            if len(gen) / SR < 0.55 * (fx["t1"] - fx["t0"]) and k < tries - 1:
+                continue   # máy đọc vội / nuốt chữ: tạo lại
+            patched, L = _patch(audio, fx, gen, tmp)
+            ok = True if check is None else _verify(patched, fx, check)
+            if ok:
+                best = (patched, L)
+                break
+        if best is None:
+            log(f"Sửa giọng lúc {fx['t0']:.1f}s: giọng tạo ra nghe chưa rõ “{fx['text']}”, giữ nguyên giọng gốc")
+            continue
+        audio, L = best
+        D = fx["t1"] - fx["t0"]
+        done.append((fx["t0"], fx["t0"] + max(D, L / SR), fx["said"], fx["text"]))
+        log(f"Sửa giọng lúc {fx['t0']:.1f}s: nói “{fx['said']}” → đọc lại “{fx['text']}” (theo tin đăng, thử {k + 1} lần)")
+    if done:
+        _write(voice_wav, np.clip(audio, -1, 1), SR)
+    return done

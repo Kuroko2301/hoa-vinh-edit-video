@@ -49,16 +49,24 @@ jobs:
           cache: pip
 
       - name: "Chuẩn bị: mô hình AI"
+        id: hfcache
         uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
-          key: whisper-models-v2-turbo
+          key: hf-models-v3-turbo-vieneu
 
       - name: "Chuẩn bị: cài ffmpeg và thư viện"
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends ffmpeg libgl1 libglib2.0-0 tesseract-ocr tesseract-ocr-vie > /dev/null
           pip install -q -r requirements.txt
+          pip install -q --no-deps vieneu==3.8.7
+
+      - name: "Chuẩn bị: tải mô hình AI lần đầu"
+        if: steps.hfcache.outputs.cache-hit != 'true'
+        run: |
+          python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')"
+          python -c "from vieneu import Vieneu; Vieneu()" || echo "Chưa tải được mô hình giọng nói, lần sửa giọng sẽ tự tải"
 
       - name: "Chuẩn bị: skill đã lưu"
         uses: actions/cache/restore@v6
