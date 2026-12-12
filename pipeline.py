@@ -612,16 +612,29 @@ def plan_eva_folder(rels, log):
     return voice, fill, info
 
 
+def gdown_call(fn, **kw):
+    """Gọi hàm gdown, bỏ các tham số mà bản gdown đang cài không còn nhận
+    (vd. gdown 6.x bỏ `remaining_ok`, `fuzzy`: không giới hạn 50 tệp và tự hiểu link)."""
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return fn(**kw)
+    if not any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        kw = {k: v for k, v in kw.items() if k in params}
+    return fn(**kw)
+
+
 def download_drive(url, dest, log):
     """Tải từ Drive. Trả về (danh sách tệp, voice hoặc None, danh sách cảnh trám hoặc None)."""
     import gdown
     os.makedirs(dest, exist_ok=True)
     if "/folders/" not in url:
-        out = gdown.download(url=url, output=dest + "/", quiet=True, fuzzy=True, use_cookies=False)
+        out = gdown_call(gdown.download, url=url, output=dest + "/", quiet=True, fuzzy=True, use_cookies=False)
         if not out:
             raise RuntimeError("Không tải được tệp. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
         return [out], None, None
-    listing = gdown.download_folder(url=url, output=dest, quiet=True, remaining_ok=True,
+    listing = gdown_call(gdown.download_folder, url=url, output=dest, quiet=True, remaining_ok=True,
                                     use_cookies=False, skip_download=True)
     if not listing:
         raise RuntimeError("Không đọc được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
@@ -632,7 +645,7 @@ def download_drive(url, dest, log):
     for rel in want:
         it = items[rel]
         os.makedirs(os.path.dirname(it.local_path), exist_ok=True)
-        out = gdown.download(id=it.id, output=it.local_path, quiet=True, use_cookies=False)
+        out = gdown_call(gdown.download, id=it.id, output=it.local_path, quiet=True, use_cookies=False)
         if not out:
             raise RuntimeError(f"Không tải được tệp '{rel}'. Kiểm tra quyền chia sẻ.")
         got.append(it.local_path)
