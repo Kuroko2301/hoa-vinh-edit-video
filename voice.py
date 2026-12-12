@@ -147,6 +147,9 @@ def find_fixes(words, F, vcfg):
         t = _truth(sp["kind"], F)
         if t is None:
             continue
+        # tin đăng ghi "dài gần 20m": số gần đúng, người nói có thể nói 19.x — không sửa
+        if sp["kind"] == "length" and F.get("dims_approx"):
+            continue
         if any(_scaled_eq(float(v), float(t)) for v in sp["vals"]):
             continue
         # giá nói tròn "hơn 5 tỷ" / "5 tỷ" mà tin đăng 5.85: cố ý nói tròn, không sửa

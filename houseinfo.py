@@ -163,11 +163,12 @@ def _ward(text, district):
             return w
     # dạng mã tin: "... <Phường> <Quận>" ngay trước tên quận
     if district:
-        m = re.search(r"((?:[A-ZĐ][a-zà-ỹđ]+\s){1,2})" + re.escape(district), text)
-        if m:
+        street = (_street(text) or "").lower()
+        for m in re.finditer(r"((?:[A-ZĐ][a-zà-ỹđ]+[ \t]){0,2}[A-ZĐ][a-zà-ỹđ]+),?[ \t]+" + re.escape(district), text):
             w = m.group(1).strip()
-            if strip_accents(w).lower() not in ("quan", "q", "huyen") and len(w.split()) <= 2:
-                return w
+            if strip_accents(w).lower() in ("quan", "q", "huyen") or w.lower() == street:
+                continue
+            return w
     return None
 
 
@@ -209,6 +210,32 @@ def _landmark(text):
     return ""
 
 
+APPROX = r"(?:gần|khoảng|hơn|tầm|chừng|xấp xỉ|~|:)?"
+
+
+def _dims(low):
+    """Ngang x dài từ tin đăng. Nhận: "5x20m", "DT 5,3 x 20", "ngang 5.3m, dài gần 20m", "dài 20m ngang 5.3m".
+    Trả (ngang, dài, gần_đúng) hoặc None."""
+    def ok(a, b):
+        return 2 <= a <= 40 and 4 <= b <= 120
+    m = re.search(r"(?:diện tích|dt|ngang)[^\n\d]{0,12}" + NUM + r"\s*m?\s*[x×*]\s*" + NUM, low) or \
+        re.search(NUM + r"\s*m?\s*[x×*]\s*" + NUM + r"\s*m\b", low) or re.search(NUM + r"\s*[x×*]\s*" + NUM, low)
+    if m and ok(_f(m.group(1)), _f(m.group(2))):
+        return _f(m.group(1)), _f(m.group(2)), False
+    # "ngang 5.3m, dài gần 20m" (lấy cặp cuối cùng: dòng chi tiết thường chính xác hơn dòng tiêu đề)
+    pairs = []
+    for m in re.finditer(r"\bngang\s*" + APPROX + r"\s*" + NUM + r"\s*m?[^\n\d]{0,20}?\bdài\s*(" + APPROX + r")\s*" + NUM,
+                         low):
+        pairs.append((_f(m.group(1)), _f(m.group(3)), bool(m.group(2).strip(": "))))
+    for m in re.finditer(r"\bdài\s*(" + APPROX + r")\s*" + NUM + r"\s*m?[^\n\d]{0,20}?\bngang\s*" + APPROX + r"\s*" + NUM,
+                         low):
+        pairs.append((_f(m.group(3)), _f(m.group(2)), bool(m.group(1).strip(": "))))
+    pairs = [p for p in pairs if ok(p[0], p[1])]
+    if pairs:
+        return pairs[-1]
+    return None
+
+
 def parse_facts(text):
     """Thông tin căn nhà từ tin đăng: đường, phường, quận, kích thước, diện tích, tầng, phòng ngủ, giá,
     điểm mạnh (dòng tiêu đề giữa), loại nhà (chữ đỏ ở form), điểm cộng."""
@@ -219,12 +246,11 @@ def parse_facts(text):
     p = _price(low)
     if p:
         F["price"] = p
-    m = re.search(r"(?:diện tích|dt|ngang)[^\n\d]{0,12}" + NUM + r"\s*m?\s*[x×*]\s*" + NUM, low) or \
-        re.search(NUM + r"\s*m?\s*[x×*]\s*" + NUM + r"\s*m\b", low) or re.search(NUM + r"\s*[x×*]\s*" + NUM, low)
-    if m:
-        a, b = _f(m.group(1)), _f(m.group(2))
-        if 2 <= a <= 40 and 4 <= b <= 120:
-            F["dims"] = (a, b)
+    d = _dims(low)
+    if d:
+        F["dims"] = d[:2]
+        if d[2]:
+            F["dims_approx"] = True
     m = re.search(r"(?:công nhận|cn|diện tích|dt)[^\n\d]{0,10}" + NUM + r"\s*(?:m2|m²|mét vuông)", low) or \
         re.search(NUM + r"\s*(?:m2|m²|mét vuông)", low)
     if m:
