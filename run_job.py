@@ -65,7 +65,7 @@ def download_skill_drive(url, i, name):
     dest = os.path.join(WORK, "skills_dl", f"d{i}.zip")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
-        out = gdown.download(url=url, output=dest, quiet=True, fuzzy=True, use_cookies=False)
+        out = pipeline.gdown_call(gdown.download, url=url, output=dest, quiet=True, fuzzy=True, use_cookies=False)
     except Exception as e:  # noqa: BLE001
         out = None
         log(f"Lỗi tải skill {name} từ Drive: {e}")
