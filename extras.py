@@ -201,15 +201,26 @@ def sensitive(txt, min_digits=2):
     return bool(classify_text(txt, min_digits))
 
 
+def _tiles(H, W, ov=70):
+    """Chia khung thành ô nhỏ có chồng mép (dọc 1080x1920: 2 cột x 4 hàng) để OCR thấy được
+    chữ nhỏ như bảng số nhà ở xa; khung ngang chia 3 cột x 2 hàng."""
+    cols, rows = (2, 4) if H > W * 1.2 else (3, 2)
+    if max(H, W) <= 900:
+        cols, rows = 1, 1
+    tw, th = W // cols, H // rows
+    for r in range(rows):
+        for c in range(cols):
+            yield max(0, c * tw - ov), max(0, r * th - ov), min(W, (c + 1) * tw + ov), min(H, (r + 1) * th + ov)
+
+
 def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
-    """Dò vùng chữ số trên 1 khung hình (chia đôi trên/dưới cho OCR nhìn rõ chữ nhỏ).
+    """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
     Trả về [x0, y0, x1, y1, chữ, loại]."""
     H, W = img_bgr.shape[:2]
     out = []
-    parts = [(0, img_bgr)] if H <= W * 1.2 else [(0, img_bgr[: H // 2 + 60]), (H // 2 - 60, img_bgr[H // 2 - 60:])]
-    for oy, part in parts:
+    for ox, oy, ex, ey in _tiles(H, W):
         try:
-            res = _ocr()(part)
+            res = _ocr()(img_bgr[oy:ey, ox:ex])
         except Exception:  # noqa: BLE001
             res = None
         for item in res or []:
@@ -217,7 +228,7 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
             kind = classify_text(txt, min_digits) if conf >= min_conf else ""
             if not kind:
                 continue
-            xs = [p[0] for p in box]
+            xs = [p[0] + ox for p in box]
             ys = [p[1] + oy for p in box]
             x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
             bw, bh = x1 - x0, y1 - y0
@@ -225,10 +236,17 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
             k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
             px, py = bw * k + 8 + bh * 0.3, bh * k + 8
             box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind]
-            # bỏ chỗ trùng giữa 2 nửa khung
-            if not any(_iou(box, o) > 0.5 for o in out):
+            # bỏ chỗ trùng giữa các ô chồng mép (giữ khung lớn hơn)
+            dup = next((o for o in out if _iou(box, o) > 0.3 or _inside(box, o) or _inside(o, box)), None)
+            if dup is None:
                 out.append(box)
+            else:
+                dup[:4] = [min(dup[0], box[0]), min(dup[1], box[1]), max(dup[2], box[2]), max(dup[3], box[3])]
     return out
+
+
+def _inside(a, b, tol=6):
+    return a[0] >= b[0] - tol and a[1] >= b[1] - tol and a[2] <= b[2] + tol and a[3] <= b[3] + tol
 
 
 def _iou(a, b):
@@ -239,57 +257,62 @@ def _iou(a, b):
     return inter / ua if ua > 0 else 0.0
 
 
-class _Tracker:
-    """Bám theo vùng đã che giữa 2 lần dò (máy quay lia / xe chạy): dò lại vị trí bằng
-    so khớp mẫu ảnh xám thu nhỏ, giữ thêm 1 nhịp khi OCR lỡ không thấy."""
+def _match(g, tmpl, box, s, grow=0.8, min_score=0.5):
+    """Tìm lại vùng `box` (toạ độ khung gốc) trên ảnh xám thu nhỏ g bằng so khớp mẫu.
+    Trả box mới hoặc None khi không chắc (vật bị che / ra khỏi khung)."""
+    import cv2
+    th, tw = tmpl.shape[:2]
+    if th < 6 or tw < 6:
+        return None
+    H, W = g.shape[:2]
+    x0, y0, x1, y1 = [v * s for v in box[:4]]
+    mx, my = max(14, int(tw * grow)), max(14, int(th * grow))
+    sx0, sy0 = max(0, int(x0) - mx), max(0, int(y0) - my)
+    sx1, sy1 = min(W, int(x1) + mx), min(H, int(y1) + my)
+    win = g[sy0:sy1, sx0:sx1]
+    if win.shape[0] <= th or win.shape[1] <= tw:
+        return None
+    r = cv2.matchTemplate(win, tmpl, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(r)
+    if score < min_score:
+        return None
+    dx, dy = (sx0 + loc[0]) / s - box[0], (sy0 + loc[1]) / s - box[1]
+    return [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy]
 
-    def __init__(self, hold, scale=0.5):
-        self.tracks = []
-        self.hold = hold
-        self.s = scale
 
-    def _tmpl(self, g, b):
-        s = self.s
-        x0, y0, x1, y1 = [int(v * s) for v in b[:4]]
-        return g[max(0, y0):max(y0 + 2, y1), max(0, x0):max(x0 + 2, x1)].copy()
+def _tmpl(g, b, s):
+    x0, y0, x1, y1 = [int(v * s) for v in b[:4]]
+    H, W = g.shape[:2]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, max(x0 + 2, x1)), min(H, max(y0 + 2, y1))
+    return g[y0:y1, x0:x1].copy()
 
-    def detect(self, g, t, boxes):
-        for b in boxes:
-            best = max(self.tracks, key=lambda tr: _iou(tr["box"], b), default=None)
-            if best is not None and _iou(best["box"], b) > 0.15:
-                # gộp: lấy khung lớn hơn chút cho chắc
-                nb = [min(best["box"][0], b[0]) * 0.3 + b[0] * 0.7, min(best["box"][1], b[1]) * 0.3 + b[1] * 0.7,
-                      max(best["box"][2], b[2]) * 0.3 + b[2] * 0.7, max(best["box"][3], b[3]) * 0.3 + b[3] * 0.7]
-                best.update(box=nb, seen=t, tmpl=self._tmpl(g, nb))
-            else:
-                self.tracks.append({"box": [float(v) for v in b[:4]], "seen": t, "tmpl": self._tmpl(g, b)})
 
-    def step(self, g, t):
-        import cv2
-        s = self.s
-        H, W = g.shape[:2]
-        keep = []
-        for tr in self.tracks:
-            if t - tr["seen"] > self.hold:
-                continue
-            tm = tr["tmpl"]
-            th, tw = tm.shape[:2]
-            if th >= 6 and tw >= 6:
-                x0, y0, x1, y1 = [v * s for v in tr["box"]]
-                mx, my = max(12, int(tw * 0.8)), max(12, int(th * 0.8))
-                sx0, sy0 = max(0, int(x0) - mx), max(0, int(y0) - my)
-                sx1, sy1 = min(W, int(x1) + mx), min(H, int(y1) + my)
-                win = g[sy0:sy1, sx0:sx1]
-                if win.shape[0] > th and win.shape[1] > tw:
-                    r = cv2.matchTemplate(win, tm, cv2.TM_CCOEFF_NORMED)
-                    _, score, _, loc = cv2.minMaxLoc(r)
-                    if score > 0.45:
-                        nx, ny = (sx0 + loc[0]) / s, (sy0 + loc[1]) / s
-                        dx, dy = nx - tr["box"][0], ny - tr["box"][1]
-                        tr["box"] = [tr["box"][0] + dx, tr["box"][1] + dy, tr["box"][2] + dx, tr["box"][3] + dy]
-            keep.append(tr)
-        self.tracks = keep
-        return [tr["box"] for tr in keep]
+def _track_span(frames, start_box, start_g, s, max_miss=20):
+    """Bám 1 vùng qua dãy ảnh xám `frames` (đi xuôi hoặc ngược thời gian).
+    Trả list box (None khi đã mất dấu). Khi lỡ khớp (mờ do chuyển động, chạm mép khung) thì cho ô
+    trôi tiếp theo vận tốc vừa đo, quá max_miss khung liền hoặc ra khỏi khung thì dừng hẳn — không giữ
+    ô mờ đứng yên, để ô mờ không trượt sang người / xe khác khi máy lia."""
+    out = []
+    box = [float(v) for v in start_box[:4]]
+    tm = _tmpl(start_g, box, s)
+    H, W = (start_g.shape[0] / s, start_g.shape[1] / s)
+    vx = vy = 0.0
+    miss = 0
+    for g in frames:
+        nb = _match(g, tm, box, s)
+        if nb is None:
+            miss += 1
+            box = [box[0] + vx, box[1] + vy, box[2] + vx, box[3] + vy]
+            if miss > max_miss or box[2] <= 0 or box[0] >= W or box[3] <= 0 or box[1] >= H:
+                out += [None] * (len(frames) - len(out))
+                break
+            out.append(box)
+            continue
+        miss = 0
+        vx, vy = 0.6 * (nb[0] - box[0]) + 0.4 * vx, 0.6 * (nb[1] - box[1]) + 0.4 * vy
+        box = nb
+        out.append(box)
+    return out
 
 
 def blur_boxes(img, boxes):
@@ -343,65 +366,100 @@ def manual_boxes(mcfg, t, W, H):
 
 
 def mask_video(src, dst, mcfg, fps, log):
-    """Che số trên 1 video đã ở khung 1080x1920 (SDR). Trả về số vùng đã dò được."""
+    """Che số trên 1 video đã ở khung 1080x1920 (SDR, fps cố định). Trả về số vùng đã dò được.
+    Lượt 1: OCR đúng khung thứ k*bước (thời gian chính xác), giữa 2 lần dò thì bám vật bằng so khớp
+    mẫu theo cả 2 chiều: xuôi từ lần dò trước và ngược từ lần dò sau (chữ vừa lọt vào khung cũng được che
+    đúng chỗ). Lượt 2: làm mờ."""
     import numpy as np
+    import cv2
     W, H = _probe_wh(src)
     if not W or not H:
         return -1
     every = max(0.1, float(mcfg.get("every", 0.5)))
+    step = max(1, int(round(every * float(fps))))
     min_digits = int(mcfg.get("min_digits", 2))
     pad = float(mcfg.get("pad", 0.35))
+    s = 0.5
     fsz = W * H * 3
-    # Lượt 1: dò trên khung lấy mẫu
-    samples = []
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-vf", f"fps=1/{every}", "-f", "rawvideo",
-                          "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
-    k = 0
+    per = {}            # khung -> [box]
+    found = 0
+    texts = set()
+    prev = None         # (chỉ số khung mẫu, ảnh xám, boxes)
+    buf = []            # ảnh xám các khung giữa 2 mẫu
+
+    def put(i, b):
+        per.setdefault(i, []).append(b)
+
+    def span(a, b_, frames):
+        """Bám giữa mẫu a và mẫu b_ (b_ = None ở cuối video). Trả các vùng của a không được dò lại
+        ở b_ nhưng vẫn bám được tới b_ (OCR lỡ 1 nhịp vì mờ chuyển động): mang sang nhịp sau, tối đa 2 nhịp."""
+        carry = []
+        if a is not None:
+            seq = frames + ([b_[1]] if b_ is not None else [])
+            for bx in a[2]:
+                tr = _track_span(seq, bx, a[1], s)
+                for j, nb in enumerate(tr[:len(frames)]):
+                    if nb is not None:
+                        put(a[0] + 1 + j, nb)
+                if b_ is not None and tr and tr[-1] is not None:
+                    end = tr[-1]
+                    age = bx[6] if len(bx) > 6 else 0
+                    if age < 2 and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
+                        carry.append(list(end) + [bx[4], bx[5], age + 1])
+        if b_ is not None:
+            for bx in b_[2]:
+                back = _track_span(frames[::-1], bx, b_[1], s)
+                for j, nb in enumerate(back):
+                    if nb is not None:
+                        put(b_[0] - 1 - j, nb)
+        return carry
+
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                           stdout=subprocess.PIPE)
+    n = 0
     while True:
-        buf = p.stdout.read(fsz)
-        if len(buf) < fsz:
+        raw = dec.stdout.read(fsz)
+        if len(raw) < fsz:
             break
-        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
-        samples.append((k * every, detect_boxes(img, min_digits, pad)))
-        k += 1
-    p.wait()
-    found = sum(len(b) for _, b in samples)
-    texts = sorted({b[4] for _, bs in samples for b in bs})
+        img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+        g = cv2.cvtColor(cv2.resize(img, (int(W * s), int(H * s)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        if n % step == 0:
+            bs = detect_boxes(img, min_digits, pad)
+            found += len(bs)
+            texts.update(b[4] for b in bs)
+            cur = (n, g, bs)
+            carry = span(prev, cur, buf)
+            cur = (n, g, bs + carry)
+            for b in cur[2]:
+                put(n, b)
+            prev, buf = cur, []
+        else:
+            buf.append(g)
+        n += 1
+    dec.wait()
+    span(prev, None, buf)
     has_manual = bool(mcfg.get("boxes"))
     if not found and not has_manual:
         return 0
     if texts:
-        log("Che số: thấy " + ", ".join(texts[:12]) + (" …" if len(texts) > 12 else ""))
+        tl = sorted(texts)
+        log("Che số: thấy " + ", ".join(tl[:12]) + (" …" if len(tl) > 12 else ""))
 
-    # Lượt 2: làm mờ từng khung, bám theo vật giữa các lần dò
-    tracker = _Tracker(hold=every * 2.2)
     dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
                            stdout=subprocess.PIPE)
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
                             "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset",
                             "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", dst], stdin=subprocess.PIPE)
-    import cv2
     n = 0
-    nxt = 0
     while True:
-        buf = dec.stdout.read(fsz)
-        if len(buf) < fsz:
+        raw = dec.stdout.read(fsz)
+        if len(raw) < fsz:
             break
-        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).copy()
-        t = n / float(fps)
-        g = cv2.cvtColor(cv2.resize(img, (W // 2, H // 2), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-        tracker.step(g, t)
-        while nxt < len(samples) and samples[nxt][0] <= t + 0.5 / fps:
-            tracker.detect(g, t, samples[nxt][1])
-            nxt += 1
-        bs = [tr["box"] for tr in tracker.tracks]
-        # vùng sắp được dò thấy ở mẫu kế tiếp: che sẵn (chữ vừa lọt vào khung)
-        if nxt < len(samples) and samples[nxt][0] - t <= every:
-            bs = bs + [b for b in samples[nxt][1] if not any(_iou(b, o) > 0.3 for o in bs)]
-        bs = bs + manual_boxes(mcfg, t, W, H)
+        bs = per.get(n, []) + manual_boxes(mcfg, n / float(fps), W, H)
         if bs:
-            img = blur_boxes(img, bs)
-        enc.stdin.write(img.tobytes())
+            img = blur_boxes(np.frombuffer(raw, np.uint8).reshape(H, W, 3).copy(), bs)
+            raw = img.tobytes()
+        enc.stdin.write(raw)
         n += 1
     dec.wait()
     enc.stdin.close()
