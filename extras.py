@@ -232,16 +232,21 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
             ys = [p[1] + oy for p in box]
             x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
             bw, bh = x1 - x0, y1 - y0
-            # biển số / SĐT: che rộng hơn để mất luôn viền bảng, chữ nhỏ vẫn che đủ
+            # che rộng hơn chữ một chút để mất luôn viền bảng; nới theo chiều cao chữ (không theo chiều
+            # ngang: chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)
             k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
-            px, py = bw * k + 8 + bh * 0.3, bh * k + 8
-            box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind]
+            px = bh * (0.5 + k) + min(bw, 4 * bh) * pad * 0.5 + 8
+            py = bh * k + 8
+            box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind,
+                   (float(x0), float(y0), float(x1), float(y1))]
             # bỏ chỗ trùng giữa các ô chồng mép (giữ khung lớn hơn)
             dup = next((o for o in out if _iou(box, o) > 0.3 or _inside(box, o) or _inside(o, box)), None)
             if dup is None:
                 out.append(box)
             else:
                 dup[:4] = [min(dup[0], box[0]), min(dup[1], box[1]), max(dup[2], box[2]), max(dup[3], box[3])]
+                a, b = dup[6], box[6]
+                dup[6] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
     return out
 
 
@@ -287,13 +292,17 @@ def _tmpl(g, b, s):
     return g[y0:y1, x0:x1].copy()
 
 
-def _track_span(frames, start_box, start_g, s, max_miss=20):
+def _track_span(frames, start_box, start_g, s, max_miss=8):
     """Bám 1 vùng qua dãy ảnh xám `frames` (đi xuôi hoặc ngược thời gian).
     Trả list box (None khi đã mất dấu). Khi lỡ khớp (mờ do chuyển động, chạm mép khung) thì cho ô
     trôi tiếp theo vận tốc vừa đo, quá max_miss khung liền hoặc ra khỏi khung thì dừng hẳn — không giữ
     ô mờ đứng yên, để ô mờ không trượt sang người / xe khác khi máy lia."""
     out = []
-    box = [float(v) for v in start_box[:4]]
+    # bám theo đúng dòng chữ (khung OCR sát chữ), không bám cả vùng nới rộng: vùng rộng lẫn người / xe
+    # khác đang chuyển động nên so khớp dễ dính sang người đứng trước
+    tight = start_box[6] if len(start_box) > 6 and start_box[6] else start_box[:4]
+    pad = [start_box[i] - tight[i] for i in range(4)]
+    box = [float(v) for v in tight]
     tm = _tmpl(start_g, box, s)
     H, W = (start_g.shape[0] / s, start_g.shape[1] / s)
     vx = vy = 0.0
@@ -306,12 +315,12 @@ def _track_span(frames, start_box, start_g, s, max_miss=20):
             if miss > max_miss or box[2] <= 0 or box[0] >= W or box[3] <= 0 or box[1] >= H:
                 out += [None] * (len(frames) - len(out))
                 break
-            out.append(box)
+            out.append([box[i] + pad[i] for i in range(4)])
             continue
         miss = 0
         vx, vy = 0.6 * (nb[0] - box[0]) + 0.4 * vx, 0.6 * (nb[1] - box[1]) + 0.4 * vy
         box = nb
-        out.append(box)
+        out.append([box[i] + pad[i] for i in range(4)])
     return out
 
 
@@ -386,6 +395,9 @@ def mask_video(src, dst, mcfg, fps, log):
     texts = set()
     prev = None         # (chỉ số khung mẫu, ảnh xám, boxes)
     buf = []            # ảnh xám các khung giữa 2 mẫu
+    back_n = 3          # số nhịp tối đa bám xuôi / ngược khi OCR lỡ không thấy
+    from collections import deque
+    hist = deque(maxlen=back_n * step)   # (chỉ số khung, ảnh xám) gần nhất, để bám ngược
 
     def put(i, b):
         per.setdefault(i, []).append(b)
@@ -403,12 +415,19 @@ def mask_video(src, dst, mcfg, fps, log):
                         put(a[0] + 1 + j, nb)
                 if b_ is not None and tr and tr[-1] is not None:
                     end = tr[-1]
-                    age = bx[6] if len(bx) > 6 else 0
-                    if age < 2 and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
-                        carry.append(list(end) + [bx[4], bx[5], age + 1])
+                    age = bx[7] if len(bx) > 7 else 0
+                    if age < back_n and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
+                        d = [end[i] - bx[i] for i in range(4)]
+                        t6 = bx[6] if len(bx) > 6 and bx[6] else bx[:4]
+                        carry.append(list(end) + [bx[4], bx[5], tuple(t6[i] + d[i] for i in range(4)), age + 1])
         if b_ is not None:
+            # đi ngược: không chỉ tới mẫu trước mà lùi tới `back_n` nhịp, vì OCR hay lỡ vài nhịp liền
+            # (xe chạy ngang che, máy lia nhanh) rồi mới đọc được số
+            older = [g_ for i_, g_ in reversed(hist) if i_ < b_[0]]
             for bx in b_[2]:
-                back = _track_span(frames[::-1], bx, b_[1], s)
+                if len(bx) > 7:
+                    continue  # vùng mang sang (không phải dò thấy ở mẫu này)
+                back = _track_span(older, bx, b_[1], s)
                 for j, nb in enumerate(back):
                     if nb is not None:
                         put(b_[0] - 1 - j, nb)
@@ -435,6 +454,7 @@ def mask_video(src, dst, mcfg, fps, log):
             prev, buf = cur, []
         else:
             buf.append(g)
+        hist.append((n, g))
         n += 1
     dec.wait()
     span(prev, None, buf)
@@ -450,6 +470,7 @@ def mask_video(src, dst, mcfg, fps, log):
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
                             "-s", f"{W}x{H}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset",
                             "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", dst], stdin=subprocess.PIPE)
+    faces = _face_finder(W, H) if mcfg.get("protect_faces", True) else None
     n = 0
     while True:
         raw = dec.stdout.read(fsz)
@@ -457,7 +478,14 @@ def mask_video(src, dst, mcfg, fps, log):
             break
         bs = per.get(n, []) + manual_boxes(mcfg, n / float(fps), W, H)
         if bs:
-            img = blur_boxes(np.frombuffer(raw, np.uint8).reshape(H, W, 3).copy(), bs)
+            src_img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+            img = blur_boxes(src_img.copy(), bs)
+            # không bao giờ làm mờ mặt người: biển số / số nhà không nằm trên mặt, ô mờ chạm mặt là do
+            # vật bị người che khuất hoặc bám nhầm -> trả lại vùng mặt (cả tóc, cằm) như gốc
+            if faces is not None and any(b[2] - b[0] > 0 for b in bs):
+                for x0, y0, x1, y1 in faces(src_img):
+                    if any(min(b[2], x1) > max(b[0], x0) and min(b[3], y1) > max(b[1], y0) for b in bs):
+                        img[y0:y1, x0:x1] = src_img[y0:y1, x0:x1]
             raw = img.tobytes()
         enc.stdin.write(raw)
         n += 1
@@ -467,6 +495,31 @@ def mask_video(src, dst, mcfg, fps, log):
     if enc.returncode != 0 or not os.path.exists(dst):
         raise RuntimeError("Che số: xuất video lỗi")
     return found
+
+
+def _face_finder(W, H):
+    """Trả hàm tìm mặt người (YuNet) -> [(x0, y0, x1, y1)] khung gốc, nới rộng gồm tóc / cằm. None nếu không có."""
+    try:
+        import cv2
+        if not (os.path.exists(YUNET) and hasattr(cv2, "FaceDetectorYN")):
+            return None
+        w2, h2 = W // 2, H // 2
+        det = cv2.FaceDetectorYN.create(YUNET, "", (w2, h2), 0.6, 0.3, 20)
+    except Exception:  # noqa: BLE001
+        return None
+
+    def find(img):
+        try:
+            _, fs = det.detect(cv2.resize(img, (w2, h2), interpolation=cv2.INTER_AREA))
+        except Exception:  # noqa: BLE001
+            return []
+        out = []
+        for f in ([] if fs is None else fs):
+            x, y, bw, bh = [float(v) * 2 for v in f[:4]]
+            out.append((max(0, int(x - bw * 0.2)), max(0, int(y - bh * 0.45)),
+                        min(W, int(x + bw * 1.2)), min(H, int(y + bh * 1.15))))
+        return out
+    return find
 
 
 def mask_image(src, dst, mcfg):
