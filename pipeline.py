@@ -834,20 +834,51 @@ def find_highlights(words):
         return words[idx]["s"] if words else 0
 
     found = []
-    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ)(?:\s*(rưỡi|\d{1,3}))?(?:\s*triệu)?", low):
-        v = _f(m.group(1))
-        extra = m.group(2)
+    # "7 tỷ 6", "7 tỉ rưỡi"; cách nói tắt "7 đồng 6" (= 7.6 tỷ, chỉ nhận số 1–99 để không lẫn tiền lẻ)
+    lead_re = r"(?:(hơn|nhỉnh|nhĩnh|nhính|gần|tầm|khoảng|chỉ|chưa tới)\s+)?"
+    for m in re.finditer(lead_re + NUM + r"\s*(tỷ|tỉ|đồng(?!\s*hồ))(?:\s*(rưỡi|\d{1,3})(?![\d.,]*\s*(?:mét|m\b|tầng|lầu|phòng))|,\s*(\d)(?=\s*(?:thôi|nha|nhé|ạ|à|[.,!?]|$)))?(?:\s*triệu)?", low):
+        v = _f(m.group(2))
+        if m.group(3).startswith("đồng") and not (1 <= v < 100):
+            continue
+        extra = m.group(4) or m.group(5)   # "7 đồng, 6 thôi" (Whisper chèn dấu phẩy)
         if extra == "rưỡi":
             v += 0.5
         elif extra:
             v += int(extra) / (10 ** len(extra))
-        found.append({"kind": "price", "t": time_at(m.start()), "text": f"{_fmt(v)} Ty", "value": v})
+        h = {"kind": "price", "t": time_at(m.start(2)), "text": f"{_fmt(v)} Ty", "value": v}
+        if m.group(1):
+            h["lead"] = "nhỉnh" if m.group(1).startswith("nh") else m.group(1)
+        found.append(h)
     for m in re.finditer(NUM + r"\s*(?:x|nhân|\*|×)\s*" + NUM, low):
         found.append({"kind": "dims", "t": time_at(m.start()),
                       "text": f"{_fmt(_f(m.group(1)))}x{_fmt(_f(m.group(2)))}m"})
-    for m in re.finditer(NUM + r"\s*(?:m2|m²|mét vuông|mét 2)", low):
+    # "ngang 4 mét, sâu vào 18 mét" / "ngang 4m dài 18m"
+    for m in re.finditer(r"ngang\s+" + NUM + r"\s*(?:mét|m)\b[^\d]{0,22}?(?:dài|sâu)(?:\s*vào)?\s+"
+                         + NUM + r"\s*(?:mét|m)\b", low):
+        found.append({"kind": "dims", "t": time_at(m.start()),
+                      "text": f"{_fmt(_f(m.group(1)))}x{_fmt(_f(m.group(2)))}m"})
+    for m in re.finditer(NUM + r"\s*(?:m2|m²|mét [vd]u[oôơ]ng|mét 2)", low):
         found.append({"kind": "area", "t": time_at(m.start()), "text": f"{_fmt(_f(m.group(1)))} m²"})
+    # "1 trệt 1 lầu", "1 trệt 1 lửng 2 lầu" -> kết cấu (form + chữ nhấn ghi "1 Trệt • 1 Lầu")
+    def _could_build(pos):   # "có thể xây lên 1 trệt 3 lầu" là tiềm năng, không phải nhà hiện tại
+        return re.search(r"(xây|lên được|nâng|cấp phép|giấy phép)[^.]{0,20}$", low[max(0, pos - 28):pos]) is not None
+
+    tret = []
+    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*lầu)?", low):
+        if not (m.group(2) or m.group(3)):
+            continue
+        if _could_build(m.start()):
+            tret.append((m.start(), m.end()))
+            continue
+        n = 1 + int(m.group(2) or 0) + int(m.group(3) or 0)
+        parts = ["1 Trệt"] + ([f"{m.group(2)} Lửng" if m.group(2) != "1" else "1 Lửng"] if m.group(2) else []) \
+            + ([f"{m.group(3)} Lầu"] if m.group(3) else [])
+        tret.append((m.start(), m.end()))
+        found.append({"kind": "floors", "t": time_at(m.start()), "text": f"{n} Tầng", "value": n,
+                      "structure": " • ".join(parts)})
     for m in re.finditer(r"(\d+)\s*(?:tầng|lầu)", low):
+        if any(a <= m.start() < b for a, b in tret) or _could_build(m.start()):
+            continue
         found.append({"kind": "floors", "t": time_at(m.start()), "text": f"{m.group(1)} Tầng",
                       "value": int(m.group(1))})
     for m in re.finditer(r"(\d+)\s*phòng ngủ", low):
@@ -867,6 +898,12 @@ def find_highlights(words):
         while len(parts) > 1 and parts[-1].lower() in {"mọi", "và", "có", "nhà", "giá", "quận", "phường"}:
             parts.pop()
         found.append({"kind": "street", "t": time_at(m.start()), "text": f"{m.group(1).capitalize()} {' '.join(parts)}"})
+    # hẻm: "hẻm trước nhà 4 mét trải nhựa", "hẻm xe hơi 6m" (dòng 3 của tiêu đề kiểu "hook_stack")
+    for m in re.finditer(r"hẻm\b([^.?!]{0,24}?)" + NUM + r"\s*(?:mét|m)\b([^.?!]{0,40})", low):
+        ctx = m.group(1) + " " + m.group(3)
+        car = "xe tải" if "xe tải" in ctx else ("ô tô" if re.search(r"ô tô|xe hơi|oto|xe ô", ctx) else "")
+        found.append({"kind": "alley", "t": time_at(m.start()), "text": f"Hẻm {_fmt(_f(m.group(2)))} mét",
+                      "value": _f(m.group(2)), "car": car, "paved": "nhựa" in ctx or "bê tông" in ctx})
     for m in re.finditer(r"hướng\s+(đông nam|đông bắc|tây nam|tây bắc|đông|tây|nam|bắc)", low):
         found.append({"kind": "direction", "t": time_at(m.start()), "text": f"Hướng {m.group(1).title()}"})
     found.sort(key=lambda x: x["t"])
@@ -1098,6 +1135,244 @@ def _title_sieu_ngan(ev, tl, ys, title_end, W, tit, rep, price, cfg, info):
                f"{{\\an5\\pos({W // 2},{y})\\fn{f3}\\fs{size}{dark}{wipe}{outro(t0)}}}{body}")
 
 
+def _rrect(w, h, r):
+    """Hình chữ nhật bo góc (lệnh vẽ ASS), góc trên-trái ở (0, 0)."""
+    w, h, r = int(w), int(h), int(min(r, w / 2, h / 2))
+    return (f"m {r} 0 l {w - r} 0 b {w} 0 {w} 0 {w} {r} l {w} {h - r} b {w} {h} {w} {h} {w - r} {h} "
+            f"l {r} {h} b 0 {h} 0 {h} 0 {h - r} l 0 {r} b 0 0 0 0 {r} 0")
+
+
+def _first_after(highlights, kind, t_min=-1.0):
+    return next((h for h in highlights if h["kind"] == kind and h.get("t") is not None and h["t"] >= t_min), None)
+
+
+def _hook_stack_lines(words, highlights, tit):
+    """3 dòng mở đầu kiểu video mẫu Vườn Lài: [giá gần đúng, phòng ngủ, hẻm]. Trả về [(chữ, giờ nói)]."""
+    spoken = find_highlights(words)
+    best = {}
+    for h in highlights:          # đã gộp tin đăng: giá trị đúng
+        best[h["kind"]] = h
+    out = []
+    # dòng 1: "Hơn 7 Ty" (giá làm tròn xuống, nói gần đúng để giữ chân người xem; giá thật hiện sau)
+    pr = best.get("price")
+    if pr and pr.get("value"):
+        v = float(pr["value"])
+        lead = (tit.get("price_lead") or "Hơn").strip()
+        txt = f"{_fmt(v)} Ty" if (not lead or abs(v - round(v)) < 1e-6) else f"{lead} {int(math.floor(v))} Ty"
+        sp = _first_after(spoken, "price")
+        out.append((txt, sp["t"] if sp else None))
+    # dòng 2: phòng ngủ (không có thì kết cấu / diện tích)
+    for kind in ("rooms", "floors", "area"):
+        h = best.get(kind)
+        if h:
+            txt = (h.get("structure") or h["text"]).replace(" • ", " ") if kind == "floors" else h["text"]
+            if kind == "area":
+                txt = "DT " + txt.replace(" m²", "m²")
+            sp = _first_after(spoken, kind)
+            out.append((txt, sp["t"] if sp else None))
+            break
+    # dòng 3: hẻm ("Hẻm 4 mét, ô tô thông") -> không có thì điểm mạnh / điểm cộng trong tin đăng
+    al = _first_after(spoken, "alley")
+    strong = (best.get("strong") or {}).get("text", "")
+    ex = (best.get("extras") or {}).get("text", "")
+    third = None
+    if al:
+        car = al.get("car") or ("xe tải" if "XE TẢI" in strong.upper() else
+                                ("ô tô" if re.search(r"Ô TÔ|XE HƠI", strong.upper()) else ""))
+        tail = f", {car} thông" if car else (", trải nhựa" if al.get("paved") else "")
+        third = (al["text"] + tail, al["t"])
+    elif ex:
+        third = (ex.split(" • ")[0], None)
+    elif strong:
+        third = (strong.capitalize(), None)
+    elif best.get("dims"):
+        d = best["dims"]["text"]
+        third = ("Ngang " + d.replace("x", "m x "), None)
+    if third:
+        out.append(third)
+    return out
+
+
+def _title_hook_stack(ev, words, highlights, title_end, W, tit, rep, cfg, info):
+    """Tiêu đề mở đầu giống video mẫu Vườn Lài (VinViLLa):
+    dòng 1 to, chữ vàng viền đen + bóng đổ, nằm trong khung bo góc viền xanh;
+    dòng 2, 3 chữ trắng nghiêng (Mali) trên thanh vàng. Mỗi dòng hiện đúng lúc người nói nhắc tới."""
+    tl = list(tit.get("lines") or [])
+    items = [(x, None) for x in tl] if tl else _hook_stack_lines(words, highlights, tit)
+    if not items:
+        return
+    x = int(tit.get("x", 175))
+    ys = tit.get("y") or [405, 592, 730]
+    sizes = tit.get("sizes") or [150, 88, 74]
+    fonts = tit.get("fonts") or {}
+    f1 = fonts.get("line1", "Be Vietnam Pro Black")
+    f2 = fonts.get("bar", "Mali Bold Italic")
+    k1 = (fonts.get("line1_file") or "BeVietnamPro-Black.ttf",)
+    k2 = (fonts.get("bar_file") or "Mali-BoldItalic.ttf", "Mali")
+    yel = ass_color(tit.get("accent", "#FFE600"))
+    wh = ass_color(tit.get("color", "#FFFFFF"))
+    box_c = ass_color(tit.get("box_color", "#3CC8F5"))
+    bar_c = ass_color(tit.get("bar_color", "#F9B800"))
+    blk = "&H00000000&"
+    maxw = W - x - 30
+    t_prev = -1.0
+    t_last = max(0.3, title_end - 1.2)
+    for i, (raw, ts) in enumerate(items[:3]):
+        txt = apply_replace(ass_escape(raw), rep)
+        y = int(ys[i] if i < len(ys) else ys[-1] + 130 * (i - len(ys) + 1))
+        t0 = ts if (ts is not None and 0 <= ts <= t_last) else 0.05 + 0.6 * i
+        t0 = min(t_last, max(t0, t_prev + 0.35, 0.05))
+        t_prev = t0
+        info["title"].append(t0)
+        fade = f"\\fad(120,0)\\t({int((title_end - t0) * 1000) - 200},{int((title_end - t0) * 1000)},\\alpha&HFF&)"
+        T = f"Dialogue: {{L}},{ass_time(t0)},{ass_time(title_end)},Title,,0,0,0,,"
+        if i == 0:
+            pad = int(tit.get("box_pad", 30))
+            kf = float(tit.get("box_w_fix", 0.82))   # chữ libass vẽ hẹp hơn ước lượng PIL
+            size = int(_fit_fs(cfg, k1, int(sizes[0]), txt, (maxw - 2 * pad) / kf))
+            tw = _text_w(cfg, k1, size, txt) * kf
+            bw, bh = int(tw + 2 * pad), int(size * 1.08)
+            cx = x + bw // 2
+            pop = "\\fscx40\\fscy40\\t(0,150,\\fscx112\\fscy112)\\t(150,260,\\fscx100\\fscy100)"
+            shape = _rrect(bw, bh, int(bh * 0.22))
+            ev(T.replace("{L}", "3") + f"{{\\an5\\pos({cx},{y})\\p1\\1a&HFF&\\bord15\\3c{blk}\\shad0{pop}{fade}}}{shape}")
+            ev(T.replace("{L}", "4") + f"{{\\an5\\pos({cx},{y})\\p1\\1a&HFF&\\bord9\\3c{box_c}\\shad0{pop}{fade}}}{shape}")
+            ev(T.replace("{L}", "5") + f"{{\\an5\\pos({cx},{y + int(size * 0.02)})\\fn{f1}\\fs{size}\\c{yel}"
+               f"\\bord7\\3c{blk}\\shad6\\4c{blk}\\4a&H00&{pop}{fade}}}{txt}")
+        else:
+            pad = int(tit.get("bar_pad", 24))
+            s = int(sizes[min(i, len(sizes) - 1)])
+            # Mali có khoảng trên/dưới rất cao nên libass vẽ nhỏ hơn cỡ chữ: hệ số chỉnh đo bằng mắt (0.62)
+            kf = float(tit.get("bar_w_fix", 0.62))
+            size = int(_fit_fs(cfg, k2, s, txt, (maxw - 2 * pad) / kf))
+            tw = _text_w(cfg, k2, size, txt) * kf
+            bw, bh = int(tw + 2 * pad), int(size * 0.68)
+            cx = x + bw // 2
+            x0, x1 = x - 20, x + bw + 30
+            wipe = (f"\\clip({x0},{y - 120},{x0 + 1},{y + 120})"
+                    f"\\t(0,260,\\clip({x0},{y - 120},{x1},{y + 120}))")
+            ev(T.replace("{L}", "3") + f"{{\\an5\\pos({cx},{y})\\p1\\c{bar_c}\\bord0\\shad0\\frz0.8{wipe}{fade}}}"
+               f"{_rrect(bw, bh, 10)}")
+            ev(T.replace("{L}", "5") + f"{{\\an5\\pos({cx},{y})\\fn{f2}\\fs{size}\\c{wh}\\bord5\\3c{blk}"
+               f"\\shad3\\4c{blk}\\4a&H00&{wipe}{fade}}}{txt}")
+
+
+def _emphasis_sticker(ev, words, highlights, cfg, title_end, form_t, duration, busy, info):
+    """Chữ số to kiểu video mẫu Vườn Lài: vàng, viền đen dày + bóng đổ đen, viền trắng ngoài cùng,
+    bật lên đúng lúc người nói nhắc tới (mỗi lần nhắc lại đều hiện). Kèm chữ phụ:
+    'DTCN' trên diện tích công nhận, '1 Trệt 1 Lầu' trên số phòng ngủ, 'Còn thương lượng' dưới giá."""
+    emp = cfg["emphasis"]
+    rep = cfg.get("replace", {})
+    W = cfg["output"]["width"]
+    kinds = emp.get("kinds") or ["price", "area", "dims", "floors", "rooms"]
+    spoken = [h for h in find_highlights(words) if h["kind"] in kinds and h.get("t") is not None]
+    best = {}
+    for h in highlights:
+        best[h["kind"]] = h
+    low_words = [(w["s"], norm_word(w["w"])) for w in words]
+
+    def said(pattern, a, b):
+        txt = " ".join(t for s, t in low_words if a <= s <= b)
+        return re.search(pattern, txt) is not None
+
+    def value_text(h):
+        k = h["kind"]
+        b = best.get(k) or h
+        if k == "price":
+            v = float(b.get("value") or h.get("value") or 0)
+            if h.get("lead") in ("hơn", "nhỉnh"):
+                return f"{h['lead'].capitalize()} {int(math.floor(v))} Ty"
+            return f"{_fmt(v)} Ty"
+        if k == "area":
+            return b["text"].replace(" m²", "m2").replace("m²", "m2")
+        if k == "dims":
+            return b["text"].replace("x", "m x ")
+        if k == "floors":
+            return (b.get("structure") or h.get("structure") or b["text"]).replace(" • ", " ")
+        return b["text"]
+
+    # gộp: phòng ngủ + kết cấu nói sát nhau -> 1 thẻ (kết cấu nhỏ ở trên, phòng ngủ ở dưới)
+    cards = []
+    used = set()
+    last_kind_t = {}
+    for i, h in enumerate(spoken):
+        if i in used:
+            continue
+        if h["t"] - last_kind_t.get(h["kind"], -99) < float(emp.get("repeat_gap", 6.0)):
+            continue
+        last_kind_t[h["kind"]] = h["t"]
+        c = {"t": h["t"], "kind": h["kind"], "main": value_text(h), "top": "", "label": "", "sub": ""}
+        if h["kind"] in ("rooms", "floors"):
+            j = next((j for j, g in enumerate(spoken) if j not in used and j != i
+                      and g["kind"] in ("rooms", "floors") and g["kind"] != h["kind"]
+                      and abs(g["t"] - h["t"]) <= 3.0), None)
+            if j is not None:
+                used.add(j)
+                g = spoken[j]
+                rooms, fl = (h, g) if h["kind"] == "rooms" else (g, h)
+                last_kind_t[g["kind"]] = g["t"]
+                c.update(kind="rooms", t=min(h["t"], g["t"]), main=value_text(rooms), top=value_text(fl))
+        if h["kind"] == "area" and said(r"công nhận|sổ", h["t"] - 1.5, h["t"] + 4.0):
+            c["label"] = emp.get("area_label", "DTCN")
+        if h["kind"] == "price" and said(r"thương lượng|có bớt|còn bớt", h["t"], h["t"] + 8.0):
+            c["sub"] = emp.get("nego_text", "Còn thương lượng")
+        cards.append(c)
+    cards.sort(key=lambda c: c["t"])
+    y = int(emp.get("y", 770))
+    base = int(emp.get("size", 170))
+    small = int(emp.get("size_text", 112))
+    dur = float(emp.get("duration", 2.6))
+    hold = float(emp.get("price_hold", 12.0))
+    yel = ass_color(emp.get("color", "#FFE600"))
+    wh = "&H00FFFFFF&"
+    blk = "&H00000000&"
+    fn = emp.get("font", "Be Vietnam Pro Black")
+    k = (emp.get("font_file") or "BeVietnamPro-Black.ttf",)
+    end_lim = (form_t - 0.05) if form_t is not None else duration - 0.2
+    for n, c in enumerate(cards):
+        t0 = max(c["t"] - 0.05, title_end + 0.1)
+        if t0 - c["t"] > 1.0 or t0 > end_lim - 0.8:
+            continue
+        nxt = cards[n + 1]["t"] - 0.05 if n + 1 < len(cards) else None   # thẻ sau tới thì thẻ trước tắt
+        t1 = t0 + dur
+        if c["kind"] == "price" and nxt is None and end_lim - t0 <= hold:
+            t1 = end_lim          # giá cuối cùng giữ tới lúc form hiện (giống mẫu)
+        if nxt is not None:
+            t1 = min(t1, nxt - 0.1)
+        t1 = min(t1, end_lim)
+        if t1 - t0 < 0.7 or busy(t0, t1):
+            continue
+        info["emphasis"].append(t0)
+        main = apply_replace(ass_escape(c["main"]), rep)
+        size = _fit_fs(cfg, k, base if c["kind"] in ("price", "area", "dims") else small, main, 940)
+        pop = "\\fscx40\\fscy40\\t(0,140,\\fscx115\\fscy115)\\t(140,260,\\fscx100\\fscy100)\\fad(40,160)"
+        T = f"Dialogue: {{L}},{ass_time(t0)},{ass_time(t1)},Emp,,0,0,0,,"
+        ow, sh = max(6, int(size * 0.055)), max(4, int(size * 0.04))
+        ev(T.replace("{L}", "2") + f"{{\\an5\\pos({W // 2},{y})\\fn{fn}\\fs{size}\\c{wh}\\bord{ow * 2 + 2}"
+           f"\\3c{wh}\\shad{sh}\\4c{wh}\\4a&H00&{pop}}}{main}")
+        ev(T.replace("{L}", "2") + f"{{\\an5\\pos({W // 2},{y})\\fn{fn}\\fs{size}\\c{yel}\\bord{ow}"
+           f"\\3c{blk}\\shad{sh}\\4c{blk}\\4a&H00&{pop}}}{main}")
+        half = int(size * 0.62)
+        if c["top"] or c["label"]:
+            s2 = int(size * (0.62 if c["top"] else 0.5))
+            txt = apply_replace(ass_escape(c["top"] or c["label"]), rep)
+            s2 = _fit_fs(cfg, k, s2, txt, 900)
+            if c["label"]:     # nhãn nhỏ canh trái theo chữ số
+                mw = _text_w(cfg, k, size, main)
+                pos, an = f"{int(W / 2 - mw / 2) + 6},{y - half - 4}", 1
+            else:
+                pos, an = f"{W // 2},{y - half - int(s2 * 0.45)}", 5
+            ev(T.replace("{L}", "2") + f"{{\\an{an}\\pos({pos})\\fn{fn}\\fs{s2}\\c{wh}\\bord{max(4, ow - 2)}"
+               f"\\3c{blk}\\shad{sh}\\4c{blk}\\4a&H00&\\fad(80,160)}}{txt}")
+        if c["sub"]:
+            s3 = int(size * 0.45)
+            txt = apply_replace(ass_escape(c["sub"]), rep)
+            s3 = _fit_fs(cfg, k, s3, txt, 900)
+            ev(T.replace("{L}", "2").replace(ass_time(t0), ass_time(t0 + 0.3), 1)
+               + f"{{\\an5\\pos({W // 2},{y + half + int(s3 * 0.55)})\\fn{fn}\\fs{s3}\\c{wh}"
+               f"\\bord{max(4, ow - 3)}\\3c{blk}\\shad{max(3, sh - 1)}\\4c{blk}\\4a&H00&\\fad(120,160)}}{txt}")
+
+
 def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
     """quiet: các khoảng (t0, t1) đang hiện khung giá / thẻ / bản đồ -> không phụ đề, không chữ nhấn.
     Trả về mốc giờ để đặt SFX: {"title": [...], "emphasis": [...]}."""
@@ -1132,7 +1407,8 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
     # Tiêu đề mở đầu
     tl = list(tit.get("lines") or [])
     title_price = ""
-    if tit.get("enabled") and tit.get("auto") and not tl:
+    hook_stack = tit.get("style") == "hook_stack"
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack:
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1160,7 +1436,13 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
                 or tit.get("hook_fallback", ""))
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
-    if tit.get("enabled") and tl:
+    if tit.get("enabled") and hook_stack:
+        # Kiểu video mẫu Vườn Lài: 3 dòng hiện lần lượt theo lời nói trong vài giây đầu
+        title_end = min(float(tit.get("duration", 5.5)), duration - 0.5)
+        if form_t is not None:
+            title_end = min(title_end, form_t - 0.3)
+        _title_hook_stack(ev, words, highlights, title_end, W, tit, rep, cfg, info)
+    elif tit.get("enabled") and tl:
         title_end = min(float(tit.get("duration", 5)), duration - 0.5)
         if tit.get("until_form"):
             # Kiểu "Video siêu ngắn": 3 dòng tiêu đề hiện xuyên suốt tới lúc form hiện ra
@@ -1182,7 +1464,9 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if emp.get("enabled"):
+    if emp.get("enabled") and emp.get("style") == "sticker":
+        _emphasis_sticker(ev, words, highlights, cfg, title_end, form_t, duration, busy, info)
+    elif emp.get("enabled"):
         last_end = title_end
         for h in highlights:
             if h["kind"] not in emp.get("kinds", []):
