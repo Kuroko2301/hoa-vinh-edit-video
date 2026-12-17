@@ -213,6 +213,23 @@ def _tiles(H, W, ov=70):
             yield max(0, c * tw - ov), max(0, r * th - ov), min(W, (c + 1) * tw + ov), min(H, (r + 1) * th + ov)
 
 
+def _pattern_like(txt, bh, y1, H, kind="house"):
+    """Hoa văn gạch lát vỉa hè / sàn hay bị OCR đọc thành "888", "1838", "08886" (căn Lũy Bán Bích 17/12:
+    cả nửa dưới khung bị làm mờ suốt video). Biển số xe thật chữ nhỏ (< 3% chiều cao khung) nên chỉ coi là
+    hoa văn khi chữ to; số nhà thật không phải 1 chữ số lặp lại, không cao tới 1/10 khung, không nằm sát đáy."""
+    d = re.sub(r"\D", "", txt or "")
+    letters = re.search(r"[A-Za-z]", txt or "") is not None
+    big = bh > (0.03 if kind == "plate" else 0.018) * H
+    if len(d) >= 3 and len(set(d)) == 1 and big:
+        return True
+    # gần hết là 8/0 (hình hoa văn tròn), không chữ cái, không "/" như số hẻm
+    if len(d) >= 3 and not letters and "/" not in txt and sum(c in "80" for c in d) >= 0.6 * len(d) and big:
+        return True
+    if bh > 0.1 * H:
+        return True
+    return bh > 0.055 * H and y1 > 0.78 * H
+
+
 def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
     """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
     Trả về [x0, y0, x1, y1, chữ, loại]."""
@@ -232,6 +249,8 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
             ys = [p[1] + oy for p in box]
             x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
             bw, bh = x1 - x0, y1 - y0
+            if kind != "phone" and _pattern_like(txt, bh, y1, H, kind):
+                continue
             # che rộng hơn chữ một chút để mất luôn viền bảng; nới theo chiều cao chữ (không theo chiều
             # ngang: chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)
             k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
@@ -795,7 +814,7 @@ def make_map_png(highlights, cfg, path, font_dirs, log):
 
 
 # ============================================================== SFX ======
-SFX_ORDER = ["form", "price", "map", "spec", "title", "emphasis", "broll"]
+SFX_ORDER = ["form", "price", "map", "spec", "mg", "title", "emphasis", "broll"]
 
 
 def sfx_events(scfg, times, dirs):
@@ -879,7 +898,13 @@ def face_top(video, times, W=1080, H=1920):
 
 
 def _vfont(path, size, weight="Black"):
-    f = pil_font(path, size)
+    # font biến thiên (Phudu) + bộ dàn chữ raqm của Pillow làm lệch dấu sắc khi đổi độ đậm ("PHÚ" ra "PHU"
+    # trong form): dùng bộ dàn chữ cơ bản, chữ Việt dựng sẵn vẫn đủ dấu
+    from PIL import ImageFont
+    try:
+        f = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC) if path else pil_font(path, size)
+    except Exception:  # noqa: BLE001
+        f = pil_font(path, size)
     try:
         if f.get_variation_names():
             f.set_variation_by_name(weight)

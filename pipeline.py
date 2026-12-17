@@ -69,6 +69,10 @@ DEFAULTS = {
                   "accent": "#FF7D12", "items": ["dims", "area", "floors", "rooms"], "min_items": 2, "font": ""},
     "map": {"enabled": False, "duration": 3.5, "y": 900, "size": 920, "zoom": 0,
             "city": "Thành phố Hồ Chí Minh", "pin_color": "#FF3B3B", "label_bg": "#FF7D12", "font": ""},
+    # Thẻ motion kiểu bản Claude edit (mograph.py): cách mặt tiền N mét, kết cấu nhà, lô đất, giá chủ chào
+    "mograph": {"enabled": False, "y": 190, "width": 940, "height": 380, "duration": 2.8, "accent": "#FFD400",
+                "bg": "#2B2716", "bg_alpha": 232, "price_label": "CHỦ CHÀO",
+                "kinds": ["mg_route", "mg_floors", "mg_dims", "mg_price"]},
     # Sửa giọng khi nói sai thông số so với tin đăng (voice.py, VieNeu-TTS nhái giọng từ chính video)
     "voice_fix": {"enabled": False, "kinds": ["price", "floors", "rooms", "width", "length", "area"],
                   "price_style": "short", "max_fixes": 5, "ref_sec": 7.8, "cover": True, "tries": 5},
@@ -1373,7 +1377,7 @@ def _emphasis_sticker(ev, words, highlights, cfg, title_end, form_t, duration, b
                f"\\bord{max(4, ow - 3)}\\3c{blk}\\shad{max(3, sh - 1)}\\4c{blk}\\4a&H00&\\fad(120,160)}}{txt}")
 
 
-def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
+def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, boards=None):
     """quiet: các khoảng (t0, t1) đang hiện khung giá / thẻ / bản đồ -> không phụ đề, không chữ nhấn.
     Trả về mốc giờ để đặt SFX: {"title": [...], "emphasis": [...]}."""
     quiet = list(quiet or [])
@@ -1464,7 +1468,11 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None):
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if emp.get("enabled") and emp.get("style") == "sticker":
+    if emp.get("enabled") and emp.get("style") == "board":
+        import mograph
+        mograph.ass_events(ev, boards or [], cfg, W, rep, info, ass_color, ass_time, ass_escape, apply_replace,
+                           _fit_fs)
+    elif emp.get("enabled") and emp.get("style") == "sticker":
         _emphasis_sticker(ev, words, highlights, cfg, title_end, form_t, duration, busy, info)
     elif emp.get("enabled"):
         last_end = title_end
@@ -1577,11 +1585,78 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers, "facts": facts})
 
 
+def fact_names(facts):
+    """Tên riêng của căn (đường, phường, quận) lấy từ tin đăng."""
+    out = []
+    for k in ("street", "ward", "district"):
+        v = (facts or {}).get(k)
+        if v and not str(v).isdigit():
+            out.append(str(v))
+    return out
+
+
+def whisper_prompt(cfg, facts):
+    """Gợi ý cho Whisper: thêm tên đường / phường / quận của căn để Whisper khỏi nghe "Lũy Bán Bích" thành
+    "lưỡi bắn bích", "Tân Phú" thành "Cân Phú" (bản Claude edit luôn đưa tên riêng vào gợi ý)."""
+    base = (cfg["whisper"].get("prompt") or "").strip()
+    names = [n for n in fact_names(facts) if n.lower() not in base.lower()]
+    if facts and facts.get("price"):
+        names.append(f"giá {_fmt(facts['price'])} tỷ")
+    if not names:
+        return base
+    return (", ".join(names) + ". " + base).strip()
+
+
+def _name_key(s):
+    return strip_accents(s).lower()
+
+
+def fix_names(words, facts, log=None):
+    """Sửa chữ Whisper nghe gần đúng tên riêng của căn: "lưỡi bắn bích" -> "Luỹ Bán Bích", "Cân Phú" -> "Tân Phú".
+    So khớp từng cụm cùng số chữ, bỏ dấu, giống >= 75%, chỉ sai tối đa 1 chữ, không có chữ số."""
+    import difflib
+    names = fact_names(facts)
+    if not names or not words:
+        return words
+    toks = [norm_word(w["w"]) for w in words]
+    done = 0
+    for name in names:
+        parts = name.split()
+        n = len(parts)
+        if n < 2:
+            continue
+        key = _name_key(name)
+        i = 0
+        while i + n <= len(words):
+            seg = toks[i:i + n]
+            if not all(seg):
+                i += 1
+                continue
+            cand = " ".join(_name_key(x) for x in seg)
+            same = sum(a == b for a, b in zip(cand.split(), key.split()))
+            r = difflib.SequenceMatcher(None, cand, key).ratio()
+            if r >= 0.75 and same >= n - 1 and not any(c.isdigit() for c in cand) \
+                    and " ".join(seg) != name.lower():
+                for j, p in enumerate(parts):
+                    w = words[i + j]["w"]
+                    tail = re.sub(r"^[\wÀ-ỹ]+", "", w)          # giữ dấu câu dính sau chữ
+                    words[i + j]["w"] = p + tail
+                done += 1
+                i += n
+                continue
+            i += 1
+    if done and log:
+        log(f"Sửa {done} chỗ Whisper nghe sai tên đường / phường / quận theo tin đăng")
+    return words
+
+
 def stage_transcribe(workdir, log):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     wav = os.path.join(tmp, "voice16k.wav")
     run(["ffmpeg", "-y", "-v", "error", "-i", S["voice"], "-vn", "-ac", "1", "-ar", "16000", wav], log)
-    S["words"] = transcribe(wav, cfg, log)
+    facts = S.get("facts") or {}
+    wcfg = dict(cfg, whisper=dict(cfg["whisper"], prompt=whisper_prompt(cfg, facts)))
+    S["words"] = fix_names(transcribe(wav, wcfg, log), facts, log)
     _save(workdir, S)
 
 
@@ -1833,7 +1908,27 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             log("Thẻ thông số: " + ", ".join(f"{a} {b}" for a, b in w[2]) + f" lúc {w[0]:.1f}s")
         else:
             log("Thẻ thông số: chưa đủ thông số nên bỏ qua")
-    info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy)
+    boards = []
+    mgc = cfg.get("mograph") or {}
+    if mgc.get("enabled") or (cfg["emphasis"].get("enabled") and cfg["emphasis"].get("style") == "board"):
+        import mograph
+        pts = mograph.find_points(new_words, highlights, S.get("facts") or {})
+        blocked = list(busy)
+        if card_geom(cfg):   # B-roll dạng thẻ nằm cùng chỗ với thẻ motion: không chồng lên nhau
+            blocked += [(t0, t0 + L) for _, _, t0, L, _ in overlays]
+        emp_on = cfg["emphasis"].get("enabled") and cfg["emphasis"].get("style") == "board"
+        pts = [p for p in pts if p["kind"].startswith("mg_") or emp_on]
+        boards = mograph.schedule(pts, title_end, form_t, new_dur, mgc, cfg["emphasis"], blocked)
+        for j, it in enumerate(boards):
+            if not it["kind"].startswith("mg_"):
+                continue
+            png = os.path.join(tmp, f"mg{j}.png")
+            if mograph.draw_card(it, highlights, S.get("facts") or {}, cfg, png, fdirs):
+                cards.append((it["t0"], it["t1"], png, "mg", None))
+        log("Thẻ motion / chữ nhấn: " + (", ".join(
+            f"{it['kind'][3:] if it['kind'].startswith('mg_') else it['main']} {it['t0']:.1f}s" for it in boards)
+            or "không có"))
+    info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy, boards)
     out = os.path.join(workdir, "video_edit.mp4")
     ins = ["-i", base, "-i", voice_wav]
     fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
@@ -1893,10 +1988,13 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         fade_in = 0.2 if kind == "spec" and extra else 0.3
         fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,"
                   f"fade=t=in:st={t0:.3f}:d={fade_in}:alpha=1,fade=t=out:st={t1 - 0.25:.3f}:d=0.25:alpha=1[cd{j}]")
-        xexp = "0"
+        xexp, yexp = "0", "0"
         if kind == "price":   # trượt từ trái vào
             xexp = f"'if(lt(t-{t0:.3f},0.3),-W+W*(t-{t0:.3f})/0.3,0)'"
-        fg.append(f"[{cur}][cd{j}]overlay=x={xexp}:y=0:enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass[cc{j}]")
+        if kind == "mg":      # thẻ motion: rơi nhẹ từ trên xuống rồi nảy
+            yexp = (f"'if(lt(t-{t0:.3f},0.22),-70*(1-(t-{t0:.3f})/0.22),"
+                    f"if(lt(t-{t0:.3f},0.36),10*sin(PI*(t-{t0:.3f}-0.22)/0.14),0))'")
+        fg.append(f"[{cur}][cd{j}]overlay=x={xexp}:y={yexp}:enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass[cc{j}]")
         cur = f"cc{j}"
         idx += 1
     if form_t is not None:
