@@ -64,10 +64,17 @@ def spoken_facts(words):
         i0, i1 = _widx(spans, m.start()), _widx(spans, m.end() - 1, end=True)
         out.append({"kind": kind, "i0": i0, "i1": i1, "vals": vals, "said": text[m.start():m.end()].strip()})
 
-    # giá: "5 tỷ", "5 tỷ 8", "5 tỷ 850", "5 tỷ 8 50", "5 tỷ rưỡi", "5,85 tỷ"
-    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(?:tỷ|tỉ|tỏi)((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?", low):
+    # giá: "5 tỷ", "5 tỷ 8", "5 tỷ 850", "5 tỷ 8 50", "5 tỷ rưỡi", "5,85 tỷ"; nói tắt "6 đồng 8" (= 6.8 tỷ),
+    # "6 đồng nhỉnh" (= hơn 6 tỷ một chút)
+    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
         base = _f(m.group(1))
-        tail = re.findall(r"\d{1,3}", m.group(2) or "")
+        if m.group(2).startswith("đồng") and not (1 <= base < 100):
+            continue
+        if m.group(4):
+            # "6 đồng nhỉnh": khớp mọi giá từ 6 tới dưới 7 tỷ
+            add("price", m, [base + k / 100 for k in range(0, 100)])
+            continue
+        tail = re.findall(r"\d{1,3}", m.group(3) or "")
         vals = {base}
         if "rưỡi" in m.group(0):
             vals.add(base + 0.5)
@@ -77,7 +84,16 @@ def spoken_facts(words):
             vals.add(base + int(digits) / (10 ** len(digits)))
             vals.add(base + int(t) / (10 ** len(t)))
         add("price", m, sorted(vals))
+    # "1 trệt 1 lửng 1 lầu" = 2–3 tầng: không lấy riêng "1 lầu" ra so với số tầng
+    struct = []
+    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*lầu)?", low):
+        if m.group(2) or m.group(3):
+            struct.append((m.start(), m.end()))
+            n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)
+            add("floors", m, [n, n - int(m.group(2) or 0)])
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:tầng|lầu)\b", low):
+        if any(a <= m.start() < b for a, b in struct):
+            continue
         add("floors", m, [int(m.group(1))])
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:phòng ngủ|pn\b|phòng\b)", low):
         add("rooms", m, [int(m.group(1))])
@@ -92,6 +108,9 @@ def spoken_facts(words):
         vals = [a + int(frac) / (10 ** len(frac))] if frac else [a]
         add("length", m, vals)
     for m in re.finditer(r"(" + NUMW + r")\s*(?:m2|m²|mét vuông)", low):
+        # "90 triệu trên 1 mét vuông" là đơn giá, không phải diện tích
+        if re.search(r"(trên|mỗi|/)\s*$", low[max(0, m.start() - 8):m.start()]):
+            continue
         add("area", m, [_f(m.group(1))])
     out.sort(key=lambda x: x["i0"])
     return out
@@ -365,6 +384,7 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
     log(f"Sửa giọng: mẫu giọng lấy từ giây {rs[0]:.1f}–{rs[1]:.1f}")
     audio = _read(voice_wav, SR, 2)
     done = []
+    ok_fx = []
     tries = max(1, int(vcfg.get("tries", 5)))
     for fx in fixes:
         best = None
@@ -387,7 +407,24 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
         audio, L = best
         D = fx["t1"] - fx["t0"]
         done.append((fx["t0"], fx["t0"] + max(D, L / SR), fx["said"], fx["text"]))
+        fx["t_new"] = fx["t0"] + max(D, L / SR)
+        ok_fx.append(fx)
         log(f"Sửa giọng lúc {fx['t0']:.1f}s: nói “{fx['said']}” → đọc lại “{fx['text']}” (theo tin đăng, thử {k + 1} lần)")
     if done:
         _write(voice_wav, np.clip(audio, -1, 1), SR)
+        _relabel(words, ok_fx)
     return done
+
+
+def _relabel(words, fixes):
+    """Phụ đề theo câu đã sửa ("90 mét vuông" -> "76 mét vuông"), không để chữ cũ sai trên màn hình."""
+    for fx in sorted(fixes, key=lambda x: -x["i0"]):
+        toks = fx["text"].split()
+        if not toks:
+            continue
+        tail = re.sub(r"^.*?([,.!?…]*)$", r"\1", words[fx["i1"]]["w"])
+        t0, t1 = fx["t0"], max(fx["t_new"], fx["t0"] + 0.2 * len(toks))
+        step = (t1 - t0) / len(toks)
+        new = [{"w": t, "s": round(t0 + k * step, 3), "e": round(t0 + (k + 1) * step, 3)} for k, t in enumerate(toks)]
+        new[-1]["w"] += tail
+        words[fx["i0"]:fx["i1"] + 1] = new

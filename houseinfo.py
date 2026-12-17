@@ -16,6 +16,8 @@ DISTRICTS = ["Tân Phú", "Tân Bình", "Bình Tân", "Bình Thạnh", "Gò Vấ
 
 # (mẫu tìm, dòng tiêu đề giữa, nhãn loại nhà trong form). Ưu tiên từ trên xuống.
 STRONG = [
+    # "Vài bước chân ra mặt tiền", "sát mặt tiền", "cách mặt tiền 30m": nhà trong hẻm, KHÔNG phải nhà mặt tiền
+    (r"(?:vài bước|bước chân|sát|gần|cách|ra|tới)[^\n]{0,14}?mặt tiền(?! kinh doanh)", "SÁT MẶT TIỀN", "SÁT MẶT TIỀN"),
     (r"mặt tiền kinh doanh|\bmtkd\b", "MẶT TIỀN KINH DOANH", "MẶT TIỀN KD"),
     (r"mặt tiền đường\s*(\d+)\s*m\b", "MẶT TIỀN ĐƯỜNG {0}M", "MẶT TIỀN"),
     (r"lô góc|căn góc|2 mặt tiền|hai mặt tiền", "CĂN GÓC 2 MẶT TIỀN", "CĂN GÓC"),
@@ -28,7 +30,8 @@ STRONG = [
 ]
 EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), (r"hẻm xe hơi\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe hơi {0}m"),
           (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
-          (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô")]
+          (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô"),
+          (r"sổ hồng riêng|shr\b", "Sổ hồng riêng")]
 
 
 def strip_accents(s):
@@ -176,7 +179,7 @@ def _floors(low):
     m = re.search(r"(\d)\s*trệt(?:[^\n]{0,8}?(\d)\s*lửng)?(?:[^\n]{0,8}?(\d)\s*lầu)?", low)
     if m and (m.group(2) or m.group(3)):
         n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)
-        parts = ["1 Trệt"] + (["Lửng"] if m.group(2) else []) + ([f"{m.group(3)} Lầu"] if m.group(3) else [])
+        parts = ["1 Trệt"] + ([f"{m.group(2)} Lửng"] if m.group(2) else []) + ([f"{m.group(3)} Lầu"] if m.group(3) else [])
         return n, " • ".join(parts)
     m = re.search(r"\b(\d{1,2})\s*tầng", low)
     if m and 1 <= int(m.group(1)) <= 15:
@@ -218,6 +221,10 @@ def _dims(low):
     Trả (ngang, dài, gần_đúng) hoặc None."""
     def ok(a, b):
         return 2 <= a <= 40 and 4 <= b <= 120
+    # "3.5m (nở hậu 4m) x 21m"
+    m = re.search(NUM + r"\s*m?\s*\(\s*nở hậu\s*" + NUM + r"\s*m?\s*\)\s*[x×*]\s*" + NUM, low)
+    if m and ok(_f(m.group(1)), _f(m.group(3))):
+        return _f(m.group(1)), _f(m.group(3)), False
     m = re.search(r"(?:diện tích|dt|ngang)[^\n\d]{0,12}" + NUM + r"\s*m?\s*[x×*]\s*" + NUM, low) or \
         re.search(NUM + r"\s*m?\s*[x×*]\s*" + NUM + r"\s*m\b", low) or re.search(NUM + r"\s*[x×*]\s*" + NUM, low)
     if m and ok(_f(m.group(1)), _f(m.group(2))):
@@ -234,6 +241,36 @@ def _dims(low):
     if pairs:
         return pairs[-1]
     return None
+
+
+CODE_RE = (r"\)\s*([^\d\n()]{3,40}?)\s+" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
+           + r"\s+" + NUM + r"\s*(?:tỷ|tỉ|ty)\b\s*((?:[^\W\d_]+\s+){1,6})")
+
+
+def _code_lines(text):
+    """Dòng mã tin của app nhà: "103.5 (Thửa 51 tờ 35) Luỹ Bán Bích 76 2 3.5/4 21 5.5 tỷ Tân Thới Hoà Tân Phú"
+    = <đường> <diện tích> <số tầng> <ngang>/<nở hậu> <dài> <giá> tỷ <phường> <quận>."""
+    out = []
+    for m in re.finditer(CODE_RE, text):
+        out.append({"street": m.group(1).strip(" -–,"), "area": _f(m.group(2)), "floors": int(m.group(3)),
+                    "w": _f(m.group(4)), "back": _f(m.group(5)) if m.group(5) else None, "l": _f(m.group(6)),
+                    "price": _f(m.group(7)), "tail": m.group(8).strip()})
+    return out
+
+
+def _accents(s):
+    return sum(1 for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) == "Mn") + s.count("đ") + s.count("Đ")
+
+
+def _best_spelling(cands):
+    """Cùng 1 tên mà OCR đọc nhiều kiểu dấu ("Luy Ban Bich", "Luỹ Bán Bích"): lấy tên hay gặp nhất (bỏ dấu),
+    viết theo bản đủ dấu nhất."""
+    cands = [c for c in cands if c]
+    if not cands:
+        return None
+    keys = [strip_accents(c).lower() for c in cands]
+    best = max(set(keys), key=lambda k: (keys.count(k), len(k)))
+    return max((c for c, k in zip(cands, keys) if k == best), key=_accents)
 
 
 def parse_facts(text):
@@ -265,15 +302,50 @@ def parse_facts(text):
     m = re.search(r"(\d{1,2})\s*(?:pn\b|phòng ngủ)", low)
     if m:
         F["rooms"] = int(m.group(1))
+    codes = _code_lines(text)
     st = _street(text)
+    if not st and codes:
+        # tên đường trong dòng mã tin, thêm cả "Ra Mặt Tiền Luỹ Bán Bích -" ở dòng tiêu đề (thường đủ dấu hơn)
+        key = strip_accents(codes[0]["street"]).lower()
+        alts = [c["street"] for c in codes]
+        for m in re.finditer(r"(?i)mặt tiền[ \t]+((?:[^\W\d_]+[ \t]?){1,4})", text):
+            cand = " ".join(m.group(1).split()[:len(key.split())])
+            if strip_accents(cand).lower() == key:
+                alts.append(cand)
+        st = _best_spelling([a for a in alts if strip_accents(a).lower() == key]) or codes[0]["street"]
+        st = " ".join(w[:1].upper() + w[1:] for w in st.split())
     if st:
         F["street"] = st
     di = _district(text)
     if di:
         F["district"] = di
-    wd = _ward(text, di)
+    wd = None
+    if codes and di:
+        # phường = chữ giữa "tỷ" và tên quận trong dòng mã tin
+        kd = strip_accents(di).lower()
+        cands = []
+        for c in codes:
+            ws = c["tail"].split()[:6]
+            for n in range(len(ws), 0, -1):
+                if strip_accents(" ".join(ws[n - len(di.split()):n])).lower() == kd and n > len(di.split()):
+                    cands.append(" ".join(ws[:n - len(di.split())]))
+                    break
+        wd = _best_spelling(cands)
+    wd = wd or _ward(text, di)
     if wd:
         F["ward"] = wd
+    if codes:
+        c = codes[-1]
+        F.setdefault("area", c["area"]) if 10 <= c["area"] <= 5000 else None
+        if "dims" not in F and 2 <= c["w"] <= 40 and 4 <= c["l"] <= 120:
+            F["dims"] = (c["w"], c["l"])
+        if 1 <= c["floors"] <= 15:
+            F.setdefault("floors", c["floors"])
+        F.setdefault("price", c["price"])
+    m = re.search(r"nở hậu\s*" + NUM, low)
+    back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
+    if F.get("dims") and back and back > F["dims"][0] and back <= 2 * F["dims"][0]:
+        F["dims_back"] = back
     for pat, label, loai in STRONG:
         m = re.search(pat, low)
         if m:
@@ -332,7 +404,8 @@ def to_highlights(F):
     if F.get("ward"):
         add("ward", "Phường " + F["ward"])
     if F.get("dims"):
-        add("dims", f"{_fmt(F['dims'][0])}x{_fmt(F['dims'][1])}m")
+        w = _fmt(F['dims'][0]) + (f"/{_fmt(F['dims_back'])}" if F.get("dims_back") else "")
+        add("dims", f"{w}x{_fmt(F['dims'][1])}m")
     if F.get("area"):
         add("area", f"{_fmt(F['area'])} m²")
     if F.get("floors"):
