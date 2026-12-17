@@ -58,7 +58,9 @@ async function videoUrl(jobId: string): Promise<string | null> {
 function mapSteps(steps: any[]) {
   const st = (s: any) => s.status !== "completed" ? (s.status === "in_progress" ? "run" : "wait")
     : s.conclusion === "success" ? "done" : s.conclusion === "skipped" ? "wait" : "error";
-  const prep = steps.filter((s) => /^(Chuẩn bị|Set up job)/.test(s.name)).map(st);
+  // Bước chuẩn bị bị bỏ qua (vd: mô hình AI đã có trong bộ nhớ đệm) tính là xong, để không quay mãi
+  const prep = steps.filter((s) => /^(Chuẩn bị|Set up job)/.test(s.name))
+    .map((s) => s.status === "completed" && s.conclusion === "skipped" ? "done" : st(s));
   const prepState = !prep.length ? "wait" : prep.includes("error") ? "error"
     : prep.every((x) => x === "done") ? "done" : prep.some((x) => x !== "wait") ? "run" : "wait";
   return [{ name: "Chuẩn bị máy edit", state: prepState },
