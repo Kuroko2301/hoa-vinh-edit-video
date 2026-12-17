@@ -1,0 +1,216 @@
+"""Chèn B-roll KHỚP lời nói: máy nhìn từng cảnh trám (CLIP, chạy CPU) để biết đó là hẻm, mặt tiền,
+nhà đang xây, phòng khách, phòng ngủ, bếp, WC, cầu thang, sân thượng... rồi chỉ chèn cảnh đó đúng lúc
+người review nhắc tới (nói "hẻm ô tô" thì hiện cảnh hẻm, nói "4 phòng ngủ" thì hiện phòng ngủ).
+
+skill.json "broll": {"match": true (mặc định), "min": 2 (ít nhất mấy cảnh dù không khớp), "match_spacing": 3.0}
+Không tải được mô hình thì quay về cách cũ (rải đều).
+"""
+import json
+import os
+import re
+import subprocess
+import unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# lời nói -> cảnh. Mỗi cảnh có thể khớp "họ hàng" (vd phòng ngủ thiếu cảnh thì dùng phòng khách) điểm thấp hơn.
+KEYWORDS = {
+    "alley": [r"hẻm", r"đường vào", r"ô tô (vào|đỗ|tránh)", r"xe hơi", r"xe tải", r"đường nhựa", r"lối vào"],
+    "street": [r"mặt tiền", r"trục đường", r"đường lớn", r"\bgiáp\b", r"kế bên", r"gần (chợ|trường|công viên)",
+               r"đầm sen", r"aeon", r"chợ", r"trung tâm", r"tiện ích", r"đi về", r"sát vách"],
+    "facade": [r"căn nhà (này|đẹp)", r"căn góc", r"thiết kế", r"ban công", r"cổng", r"phong cách", r"bàn giao",
+               r"xây xong", r"mặt trước", r"nhà đẹp", r"tân cổ điển", r"indochine", r"hiện đại"],
+    "construction": [r"đang xây", r"bê tông", r"cốt thép", r"tiến độ", r"hoàn thiện", r"hoàn công", r"xây dựng"],
+    "living": [r"phòng khách", r"không gian", r"nội thất", r"sàn", r"gạch", r"trần", r"rộng rãi", r"thoáng", r"công năng"],
+    "bedroom": [r"phòng ngủ", r"\bpn\b"],
+    "kitchen": [r"bếp"],
+    "bathroom": [r"\bwc\b", r"toilet", r"vệ sinh", r"nhà tắm"],
+    "stairs": [r"cầu thang", r"\blầu\b", r"lửng", r"tầng", r"trệt"],
+    "rooftop": [r"sân thượng", r"ban công"],
+    "yard": [r"khoảng sân", r"\bsân\b(?! thượng)", r"sân trước", r"cây xanh", r"để xe"],
+}
+FAMILY = {
+    "bedroom": ["living"], "kitchen": ["living"], "bathroom": ["living"], "stairs": ["living"],
+    "living": ["bedroom", "stairs"], "rooftop": ["facade"], "yard": ["facade", "alley"],
+    "street": ["alley"], "alley": ["street"], "facade": ["construction"], "construction": ["facade"],
+}
+
+_SESS = {}
+
+
+def _labels():
+    with open(os.path.join(HERE, "assets", "clip_labels.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _session(log=print):
+    if "s" in _SESS:
+        return _SESS["s"]
+    _SESS["s"] = None
+    try:
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
+        L = _labels()
+        p = hf_hub_download(L["model"], L["file"])
+        _SESS["s"] = ort.InferenceSession(p, providers=["CPUExecutionProvider"])
+    except Exception as e:  # noqa: BLE001
+        log(f"B-roll khớp lời: chưa tải được mô hình nhìn hình ({e}), dùng cách rải đều")
+    return _SESS["s"]
+
+
+def _frames(path, kind, duration, n=3):
+    """Ảnh 224x224 (giữa khung) ở vài thời điểm của cảnh trám."""
+    import numpy as np
+    times = [0.0] if kind == "image" else [duration * (k + 1) / (n + 1) for k in range(n)]
+    out = []
+    for t in times:
+        cmd = ["ffmpeg", "-v", "error"] + ([] if kind == "image" else ["-ss", f"{t:.2f}"]) + [
+            "-i", path, "-frames:v", "1", "-vf", "scale=224:224:force_original_aspect_ratio=increase,crop=224:224",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+        raw = subprocess.run(cmd, capture_output=True).stdout
+        if len(raw) == 224 * 224 * 3:
+            out.append(np.frombuffer(raw, np.uint8).reshape(224, 224, 3))
+    return out
+
+
+def scene_scores(path, kind, duration, log=print):
+    """{cảnh: xác suất} cho 1 cảnh trám, hoặc None nếu không chạy được."""
+    import numpy as np
+    s = _session(log)
+    if s is None:
+        return None
+    imgs = _frames(path, kind, duration)
+    if not imgs:
+        return None
+    mean = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
+    std = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
+    x = np.stack([(im.astype(np.float32) / 255.0 - mean) / std for im in imgs]).transpose(0, 3, 1, 2)
+    emb = s.run(None, {"pixel_values": x.astype(np.float32)})[0]
+    emb = emb / np.linalg.norm(emb, axis=1, keepdims=True)
+    lab = _labels()["labels"]
+    names = list(lab)
+    T = np.array([lab[k] for k in names], np.float32)
+    logits = 100.0 * emb @ T.T
+    p = np.exp(logits - logits.max(1, keepdims=True))
+    p = p / p.sum(1, keepdims=True)
+    pm = p.mean(0)
+    return {k: float(v) for k, v in zip(names, pm)}
+
+
+def _strip(s):
+    return unicodedata.normalize("NFC", s or "").lower()
+
+
+def mentions(words, t_lo, t_hi):
+    """[(giây, cảnh)] lúc người nói nhắc tới từng loại cảnh."""
+    text, starts = "", []
+    for w in words:
+        starts.append(len(text))
+        text += w["w"] + " "
+    low = _strip(text)
+    out = []
+    for lab, pats in KEYWORDS.items():
+        for p in pats:
+            for m in re.finditer(p, low):
+                idx = max(i for i, st in enumerate(starts) if st <= m.start())
+                t = words[idx]["s"]
+                if t_lo <= t <= t_hi:
+                    out.append((t, lab))
+    out.sort()
+    return out
+
+
+def match(scores, lab):
+    """Độ khớp của 1 cảnh trám với 1 loại cảnh người nói nhắc (0..1)."""
+    if not scores:
+        return 0.0
+    v = scores.get(lab, 0.0)
+    for f in FAMILY.get(lab, []):
+        v = max(v, 0.5 * scores.get(f, 0.0))
+    return v
+
+
+def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=None):
+    """Đặt B-roll theo lời nói. scenes[i] = scene_scores của fillers[i]. snap(t, lo, hi) -> mốc đẹp (chỗ ngừng nói).
+    Trả về [(file, info, t0, L, offset)] như plan_broll."""
+    L0 = float(bl.get("length", 2.2))
+    start = float(bl.get("start", 1.5))
+    end = min((form_t if form_t is not None else new_dur - 1.0) - float(bl.get("form_gap", 0.35)), new_dur - 0.6)
+    gap = float(bl.get("min_gap", 0.6))
+    spacing = float(bl.get("match_spacing", 3.0))
+    thr = float(bl.get("match_threshold", 0.22))
+    maxn = int(bl.get("max", 12))
+    used = {}
+    out = []
+
+    def clip_for(lab_list, need=thr):
+        best, bs = None, -1.0
+        for i, (f, fi) in enumerate(fillers):
+            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - 0.15 * used.get(f, 0)
+            if sc > bs:
+                best, bs = i, sc
+        return (best, bs) if best is not None and bs >= need else (None, bs)
+
+    def add(i, t, L):
+        f, fi = fillers[i]
+        if fi["kind"] == "image":
+            L = min(L, float(bl.get("image_length", L)))
+        elif fi.get("duration", 0) and fi["duration"] < L:
+            L = max(1.0, fi["duration"])
+        rnd = used.get(f, 0)
+        used[f] = rnd + 1
+        off = 0.0
+        if fi["kind"] == "video":
+            dur = fi.get("duration") or 0.0
+            skip = float(bl.get("skip_start", 0.3))
+            room = dur - L - skip
+            off = skip + (rnd * L) % room if room > 0 else max(0.0, dur - L)
+        out.append((f, fi, round(t, 3), round(L, 3), round(off, 3)))
+        return t + L
+
+    def free(t, L):
+        return all(t >= b + gap or t + L <= a - gap for _, _, a, L2, _ in out for b in [a + L2]) \
+            and t >= start - 0.3 and t + L <= end + 0.01
+
+    # 1) chỗ bắt buộc (che miệng chỗ sửa giọng): cảnh khớp lời nói ở đó nhất
+    for a, b in force or []:
+        a, b = max(0.0, a - 0.25), min(new_dur, b + 0.25)
+        if b - a < 0.8:
+            b = min(new_dur, a + 0.8)
+        labs = [lab for t, lab in mentions(words, a - 2.0, b + 1.0)] or ["facade", "living"]
+        i, _ = clip_for(labs, need=-9)
+        if i is not None:
+            add(i, a, b - a)
+    # 2) đúng lúc nhắc tới cảnh có trong Source
+    last = -1e9
+    for t, lab in mentions(words, start, end - 1.0):
+        if len(out) >= maxn:
+            break
+        if t - last < spacing:
+            continue
+        i, sc = clip_for([lab])
+        if i is None:
+            continue
+        t0 = snap(t - 0.1, max(start, t - 0.6), t + 0.3)
+        if not free(t0, L0):
+            continue
+        last = add(i, t0, min(L0, end - t0))
+        log(f"B-roll khớp lời: “{lab}” lúc {t0:.1f}s → {os.path.basename(fillers[i][0])} ({sc:.2f})")
+    # 3) ít quá thì thêm vài cảnh ở chỗ trống dài, chọn cảnh hợp lời nói gần đó nhất
+    need = int(bl.get("min", 2)) - len(out)
+    if need > 0 and end - start > L0 + 1:
+        n_try = 12
+        for k in range(n_try):
+            if need <= 0:
+                break
+            t = start + (k + 0.5) * (end - start - L0) / n_try
+            t = snap(t, t - 0.5, t + 0.5)
+            if not free(t, L0) or any(abs(t - o[2]) < spacing * 1.5 for o in out):
+                continue
+            labs = [lab for _, lab in mentions(words, t - 2.0, t + L0 + 1.0)] or ["facade"]
+            i, sc = clip_for(labs, need=-9)
+            if i is not None:
+                add(i, t, L0)
+                need -= 1
+    out.sort(key=lambda o: o[2])
+    return out

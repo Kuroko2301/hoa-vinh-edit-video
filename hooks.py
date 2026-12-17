@@ -51,7 +51,8 @@ TEMPLATES = {
     ],
     "corner": [
         "CĂN GÓC MÀ NHỈNH {p} TY?",
-        "2 MẶT TIỀN: ĐÁNG KHÔNG?",
+        "CĂN GÓC 2 MẶT THOÁNG: ĐÁNG?",
+        "CĂN GÓC: CÓ NÊN XUỐNG TIỀN?",
     ],
     "border": [
         "GIÁP {q} MÀ NHỈNH {p} TY?",
@@ -70,6 +71,11 @@ TEMPLATES = {
         "{lm}: GIÁ BAO NHIÊU?",
         "{lm}, MUA KHÔNG?",
     ],
+    "building": [
+        "NHÀ ĐANG XÂY: NÊN MUA?",
+        "MUA NHÀ ĐANG XÂY: LỜI GÌ?",
+        "XEM TẬN MẮT CỐT THÉP?",
+    ],
     "cashflow": [
         "NHÀ DÒNG TIỀN: ĐÁNG KHÔNG?",
         "VỪA Ở VỪA THU TIỀN?",
@@ -86,7 +92,7 @@ TEMPLATES = {
 
 # ý mạnh hơn đứng trước (được ưu tiên khi xoay vòng: ý mạnh có nhiều "vé" hơn)
 WEIGHT = {"alley_small": 3, "near_front": 3, "near_car": 2, "front": 3, "corner": 3, "truck_alley": 3,
-          "car_alley": 2, "border": 2, "landmark": 3, "area_price": 1, "back": 1, "cashflow": 2,
+          "car_alley": 2, "border": 2, "building": 4, "landmark": 3, "area_price": 1, "back": 1, "cashflow": 2,
           "district": 1, "price": 1}
 
 
@@ -141,6 +147,8 @@ def facts_for_hook(words, highlights, facts=None):
         ok["front"] = dict(base)
     if "CĂN GÓC" in strong:
         ok["corner"] = dict(base)
+    if re.search(r"đang xây|bê tông cốt thép|tiến độ xây", low):
+        ok["building"] = dict(base)
     if "DÒNG TIỀN" in strong:
         ok["cashflow"] = dict(base)
     qs = []

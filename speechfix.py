@@ -1,0 +1,162 @@
+"""Làm sạch lời Whisper nghe được trước khi cắt / làm phụ đề:
+
+1. bỏ câu Whisper tự bịa khi hết tiếng ("Hãy subscribe cho kênh...", "Cảm ơn các bạn đã xem video")
+2. sửa chữ hay nghe nhầm trong video nhà đất ("bàn dao" -> "bàn giao", "nồi thấp" -> "nội thất",
+   "một rạch hai lầu" -> "một trệt hai lầu", "nhìn 6 đồng" -> "nhỉnh 6 đồng"...)
+   skill.json có thể thêm cặp riêng: "whisper": {"fix_words": {"chữ sai": "chữ đúng"}}
+3. tìm chỗ nói vấp / nói lại (cùng 1 cụm 3+ chữ lặp lại liền nhau) và chữ bị kéo dài vì dính "ờ..."
+   để bước cắt bỏ đi (bộ EVA: cắt âm thừa, giữ nhịp thở)
+"""
+import re
+import unicodedata
+
+# Câu Whisper hay tự bịa ở đoạn im lặng / tiếng ồn cuối video (tiếng Việt)
+HALLUCINATIONS = [
+    r"subscribe", r"đăng ký kênh", r"đăng kí kênh", r"like và share", r"bấm chuông", r"la la school",
+    r"ghiền mì gõ", r"cảm ơn các bạn đã (theo dõi|xem)", r"hẹn gặp lại các bạn", r"không bỏ lỡ những video",
+    r"video hấp dẫn", r"thank you for watching", r"vietsub", r"phụ đề (bởi|được)", r"amara\.org",
+]
+
+# (mẫu, thay bằng). Mẫu khớp trên chuỗi chữ thường đã nối bằng dấu cách, theo ranh giới chữ.
+COMMON_FIXES = [
+    (r"bàn dao", "bàn giao"), (r"giao nhà|dao nhà", "giao nhà"), (r"nồi thấp|nội thấp|nồi thất", "nội thất"),
+    (r"cút thép|cuốc thép|cóc thép", "cốt thép"), (r"bê tông cút", "bê tông cốt"),
+    (r"(một|1) (rạch|trạch|chệt|tệt|trật)", r"\1 trệt"),
+    (r"(nhìn|nhĩnh|nhính|nhịnh) (\d+(?:[.,]\d+)? (?:đồng|tỷ|tỉ))", r"nhỉnh \2"),
+    (r"chủ trào|chủ tràu", "chủ chào"), (r"mọi đồng tin|mọi thông tinh", "mọi thông tin"),
+    (r"sát bách|sát vạch", "sát vách"), (r"ầm sen|hầm sen|đầm xen", "Đầm Sen"),
+    (r"(bất|phát|bắt) đồng sản|bất đông sản", "bất động sản"), (r"indochina", "Indochine"),
+    (r"công nhận đũ", "công nhận đủ"), (r"sổ hòng", "sổ hồng"), (r"hoàn côn\b", "hoàn công"),
+    (r"thương lựng", "thương lượng"), (r"hẻm xe hới", "hẻm xe hơi"), (r"lửn\b", "lửng"),
+    (r"(chủ|đang|vẫn) (trào|tràu)", r"\1 chào"), (r"(một|1) (xịt|xẹc|sẹt|xiệt)", r"\1 xẹt"),
+    (r"hàm sang|hàm sen|đàm sen", "Đầm Sen"), (r"vật đồng sản|vật động sản", "bất động sản"),
+    (r"(một|1) (trà|chệt|trệt) (thai|hai|2) (lào|làu|lầu)", "1 trệt 2 lầu"),
+    (r"(một|1) (trà|chệt|trệt) (một|1) (lào|làu|lầu)", "1 trệt 1 lầu"),
+    (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
+]
+
+
+def _strip(s):
+    s = unicodedata.normalize("NFD", s or "")
+    return "".join(c for c in s if unicodedata.category(c) != "Mn").replace("đ", "d").replace("Đ", "D").lower()
+
+
+def _core(w):
+    return re.sub(r"[^\wÀ-ỹ]", "", (w or "").lower())
+
+
+def drop_hallucinations(words, log=None):
+    """Bỏ các câu Whisper bịa (thường ở cuối video). Xét theo câu (ngắt ở . ! ?)."""
+    if not words:
+        return words
+    sents, cur = [], []
+    for w in words:
+        cur.append(w)
+        if re.search(r"[.!?…]$", w["w"]):
+            sents.append(cur)
+            cur = []
+    if cur:
+        sents.append(cur)
+    out, dropped = [], []
+    for s in sents:
+        txt = " ".join(w["w"] for w in s).lower()
+        if any(re.search(p, txt) for p in HALLUCINATIONS):
+            dropped.append(txt)
+            continue
+        out += s
+    if dropped and log:
+        log("Bỏ câu Whisper tự bịa: " + " | ".join(d[:60] for d in dropped))
+    return out
+
+
+def fix_words(words, extra=None, log=None):
+    """Sửa chữ nghe nhầm. Giữ mốc giờ: cụm thay thế có cùng số chữ thì thay từng chữ,
+    khác số chữ thì dồn vào các chữ đầu của cụm (chữ thừa bị bỏ, chữ thiếu nối vào chữ cuối)."""
+    if not words:
+        return words
+    rules = list(COMMON_FIXES) + [(re.escape(k.lower()), v) for k, v in (extra or {}).items()]
+    n_fix = 0
+    for pat, rep in rules:
+        i = 0
+        while i < len(words):
+            # thử cụm 1..4 chữ bắt đầu tại i
+            hit = None
+            for n in range(1, 5):
+                if i + n > len(words):
+                    break
+                seg = " ".join(_core(w["w"]) for w in words[i:i + n])
+                m = re.fullmatch(pat, seg)
+                if m:
+                    hit = (n, m.expand(rep) if "\\" in rep else rep)
+                    break
+            if not hit:
+                i += 1
+                continue
+            n, new = hit
+            toks = new.split()
+            tail = re.sub(r"^.*?([,.!?…]*)$", r"\1", words[i + n - 1]["w"])
+            first_upper = words[i]["w"][:1].isupper()
+            if len(toks) >= n:
+                parts = toks[:n - 1] + [" ".join(toks[n - 1:])]
+            else:
+                parts = toks + [""] * (n - len(toks))
+            for j in range(n):
+                words[i + j]["w"] = parts[j]
+            if first_upper and words[i]["w"]:
+                words[i]["w"] = words[i]["w"][:1].upper() + words[i]["w"][1:]
+            last = max(j for j in range(n) if parts[j]) if any(parts) else 0
+            words[i + last]["w"] += tail
+            # chữ rỗng: gộp thời gian vào chữ trước
+            for j in range(n - 1, -1, -1):
+                if not words[i + j]["w"] and j > 0:
+                    words[i + j - 1]["e"] = words[i + j]["e"]
+                    del words[i + j]
+            n_fix += 1
+            i += max(1, len(toks))
+    if n_fix and log:
+        log(f"Sửa {n_fix} chỗ Whisper nghe nhầm chữ (bàn giao, nội thất, trệt...)")
+    return words
+
+
+def find_retakes(words, min_len=3, max_span=6.0):
+    """Chỗ nói vấp rồi nói lại: cụm >= min_len chữ, ngay sau đó (cách <= 1 chữ) lặp lại y hệt.
+    Trả về [(t0, t1)] là đoạn nói lần ĐẦU (bỏ đi, giữ lần nói lại cho trọn)."""
+    toks = [_strip(_core(w["w"])) for w in words]
+    cuts, i = [], 0
+    while i < len(words):
+        found = None
+        for L in range(6, min_len - 1, -1):
+            if i + 2 * L > len(words):
+                continue
+            a = toks[i:i + L]
+            if not all(a):
+                continue
+            for gap in (0, 1):
+                b = toks[i + L + gap:i + 2 * L + gap]
+                if a == b and words[i + L + gap]["s"] - words[i]["s"] <= max_span:
+                    found = (L, gap)
+                    break
+            if found:
+                break
+        if found:
+            L, gap = found
+            cuts.append((words[i]["s"], words[i + L + gap]["s"], i, i + L + gap))
+            i += L + gap
+        else:
+            i += 1
+    return cuts
+
+
+def stretched(words, max_syl=0.62):
+    """Chữ bị kéo dài bất thường (thường là dính "ờ..."/"à..." hoặc ngập ngừng): trả về
+    [(t_cắt_từ, t_cắt_tới)] = phần đuôi thừa của chữ đó."""
+    out = []
+    for w in words:
+        core = _core(w["w"])
+        if not core or any(c.isdigit() for c in core):
+            continue
+        d = w["e"] - w["s"]
+        keep = 0.28 + 0.035 * len(core)          # 1 âm tiết tiếng Việt nói thường ~0.2–0.4s
+        if d > max(max_syl, keep + 0.3):
+            out.append((w["s"] + keep, w["e"] - 0.04))
+    return out

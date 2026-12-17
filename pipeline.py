@@ -765,6 +765,25 @@ def plan_cuts(words, total, cfg, log):
     fillers = {norm_word(x) for x in c.get("fillers", [])}
     kept = [w for w in words if norm_word(w["w"]) not in fillers]
     dropped = len(words) - len(kept)
+    # nói vấp rồi nói lại, chữ bị kéo dài vì dính "ờ..." (speechfix.py): bỏ đi khi cắt
+    remove = []
+    if c.get("enabled", True):
+        import speechfix
+        if c.get("retakes", True):
+            rt = speechfix.find_retakes(kept)
+            if rt:
+                drop_idx = set()
+                for t0, t1, i0, i1 in rt:
+                    drop_idx.update(range(i0, i1))
+                    remove.append((t0 - 0.02, t1 - 0.06))
+                log("Cắt chỗ nói lại: " + ", ".join(
+                    " ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in rt))
+                kept = [w for k, w in enumerate(kept) if k not in drop_idx]
+        if c.get("stretch", True):
+            st = speechfix.stretched(kept, float(c.get("max_syllable", 0.62)))
+            remove += st
+            if st:
+                log(f"Cắt {len(st)} chỗ ngân / ngập ngừng dính vào chữ")
     if not kept:
         log("Không nghe được lời nói, giữ nguyên âm thanh")
         return [(0.0, total)], [], total
@@ -786,6 +805,19 @@ def plan_cuts(words, total, cfg, log):
                 segs[-1] = (segs[-1][0], e)
             else:
                 segs.append((s, e))
+        for r0, r1 in sorted(remove):
+            if r1 - r0 < 0.08:
+                continue
+            nxt = []
+            for s0, e0 in segs:
+                if r1 <= s0 or r0 >= e0:
+                    nxt.append((s0, e0))
+                    continue
+                if r0 > s0:
+                    nxt.append((s0, r0))
+                if r1 < e0:
+                    nxt.append((r1, e0))
+            segs = nxt
         segs = [(s, e) for s, e in segs if e - s >= 0.12]
         span = sum(e - s for s, e in segs)
         # Whisper "nghe nhầm" (tiếng ồn/nhạc) cho mốc thời gian dồn cục → đừng cắt mất cả video
@@ -803,6 +835,11 @@ def plan_cuts(words, total, cfg, log):
             if s - 0.01 <= w["s"] <= e:
                 out.append({"w": w["w"], "s": off + w["s"] - s, "e": off + min(w["e"], e) - s})
                 break
+        else:   # đầu chữ rơi vào chỗ vừa cắt (đuôi ngân của chữ trước): neo vào đoạn kế tiếp
+            for s, e, off in bounds:
+                if s >= w["s"] and s < w["e"]:
+                    out.append({"w": w["w"], "s": off, "e": off + min(w["e"], e) - s})
+                    break
     removed = total - offset
     log(f"Cắt {len(segs) - 1} chỗ lặng, bỏ {dropped} từ đệm, rút ngắn {removed:.1f}s "
         f"({total:.1f}s → {offset:.1f}s)")
@@ -1663,7 +1700,10 @@ def stage_transcribe(workdir, log):
     run(["ffmpeg", "-y", "-v", "error", "-i", S["voice"], "-vn", "-ac", "1", "-ar", "16000", wav], log)
     facts = S.get("facts") or {}
     wcfg = dict(cfg, whisper=dict(cfg["whisper"], prompt=whisper_prompt(cfg, facts)))
-    S["words"] = fix_names(transcribe(wav, wcfg, log), facts, log)
+    import speechfix
+    words = speechfix.drop_hallucinations(transcribe(wav, wcfg, log), log)
+    words = speechfix.fix_words(words, cfg["whisper"].get("fix_words"), log)
+    S["words"] = fix_names(words, facts, log)
     _save(workdir, S)
 
 
@@ -1681,11 +1721,14 @@ def stage_cut(workdir, log):
         fa = min(0.012, d / 4)
         fc.append(f"[0:a]atrim={s:.3f}:{e:.3f},asetpts=PTS-STARTPTS,"
                   f"afade=t=in:d={fa:.3f},afade=t=out:st={d - fa:.3f}:d={fa:.3f}[a{i}]")
-        if is_video:
-            fc.append(f"[0:v]trim={s:.3f}:{e:.3f},setpts=PTS-STARTPTS[v{i}]")
     n = len(segs)
     if is_video:
-        fc.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+        # One pass with select (not trim+concat): trim branches made ffmpeg keep
+        # every decoded 1080p frame waiting for its segment (14 GB, OOM on 24 cuts).
+        # fps first so frame counts match the audio exactly (iPhone video is VFR).
+        sel = "+".join(f"between(t,{s:.3f},{e - 0.5 / FPS:.3f})" for s, e in segs)
+        fc.append(f"[0:v]fps={FPS},select='{sel}',setpts=N/{FPS}/TB[vc]")
+        fc.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[ac]")
         fc.append(fit_filter("vc", "vout", vinfo["video"], W, H, FPS))
         fgf = os.path.join(tmp, "cut.txt")
         with open(fgf, "w") as f:
@@ -1832,7 +1875,31 @@ def stage_broll(workdir, log):
                 form_t = form_time(S["new_words"], new_dur, cfg)
                 force = [(a, b) for a, b, _, _ in S.get("voice_fixes") or []] \
                     if (cfg.get("voice_fix") or {}).get("cover", True) else []
-                overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log, force)
+                overlays = None
+                if bl.get("match", True):
+                    try:
+                        import brollmatch
+                        scenes = [brollmatch.scene_scores(f, fi["kind"], fi.get("duration") or 0.0, log)
+                                  for f, fi in fillers]
+                        if any(scenes):
+                            for (f, _), sc in zip(fillers, scenes):
+                                if sc:
+                                    top = sorted(sc.items(), key=lambda x: -x[1])[:2]
+                                    log(f"Cảnh trám {os.path.basename(f)}: " +
+                                        ", ".join(f"{k} {v:.0%}" for k, v in top))
+                            ws = sorted(S["new_words"], key=lambda w: w["s"])
+                            pauses = [(a["e"] + b["s"]) / 2 for a, b in zip(ws, ws[1:]) if b["s"] - a["e"] >= 0.12]
+
+                            def snap(t, lo, hi):
+                                c = [p_ for p_ in pauses if lo <= p_ <= hi]
+                                return min(c, key=lambda p_: abs(p_ - t)) if c else t
+                            overlays = brollmatch.plan(S["new_words"], new_dur, form_t, fillers, scenes, bl, snap,
+                                                       log, force)
+                    except Exception as e:  # noqa: BLE001
+                        log(f"B-roll khớp lời bị lỗi ({e}), dùng cách rải đều")
+                        overlays = None
+                if overlays is None:
+                    overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log, force)
             log(f"Chèn {len(overlays)} cảnh trám vào video: " +
                 ", ".join(f"{os.path.basename(o[0])} {o[2]:.1f}–{o[2] + o[3]:.1f}s" for o in overlays))
     S.update(base=base, overlays=overlays)
@@ -1847,6 +1914,16 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if S.get("facts"):
         import houseinfo
         highlights = houseinfo.merge(highlights, S["facts"])
+    if not any(h["kind"] == "strong" for h in highlights) and new_words:
+        # tin đăng không nói loại nhà: lấy theo lời người review ("hẻm ô tô luôn") cho chữ đỏ ở form
+        import houseinfo
+        low = " ".join(w["w"] for w in new_words).lower()
+        low = re.sub(r"cách (hẻm ô tô|hẻm xe hơi|mặt tiền)[^.?!]{0,30}", " ", low)
+        for pat, label, loai in houseinfo.STRONG:
+            m = re.search(pat, low)
+            if m and "{0}" not in label:
+                highlights.append({"kind": "strong", "t": 0.0, "text": label, "loai": loai, "src": "speech"})
+                break
     if highlights:
         log("Chữ nhấn: " + ", ".join(h["text"] for h in highlights[:8]))
     ass = os.path.join(tmp, "subs.ass")

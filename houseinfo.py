@@ -31,7 +31,8 @@ STRONG = [
 EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), (r"hẻm xe hơi\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe hơi {0}m"),
           (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
           (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô"),
-          (r"sổ hồng riêng|shr\b", "Sổ hồng riêng")]
+          (r"sổ hồng riêng|shr\b", "Sổ hồng riêng"), (r"bê tông cốt thép|\bbtct\b", "BTCT"),
+          (r"(\d)\s*wc\b", "{0}WC")]
 
 
 def strip_accents(s):
@@ -82,7 +83,8 @@ def read_texts(paths, log=None):
                 pass
         elif ext in (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"):
             parts.append(ocr_image(p, log))
-    text = "\n".join(parts)
+    # chữ Việt dựng sẵn (NFC): OCR / tệp từ iPhone có thể tách dấu (NFD), làm font vẽ rơi dấu ("TÂN PHU")
+    text = unicodedata.normalize("NFC", "\n".join(parts))
     # OCR hay đọc nhầm chữ O thành số 0 trong con số (2Om, O3/11)
     text = re.sub(r"(?<=\d)[Oo](?=[\dm\s/.,])", "0", text)
     text = re.sub(r"(?<=[\s(])[Oo](?=\d)", "0", text)
@@ -243,8 +245,8 @@ def _dims(low):
     return None
 
 
-CODE_RE = (r"\)\s*([^\d\n()]{3,40}?)\s+" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
-           + r"\s+" + NUM + r"\s*(?:tỷ|tỉ|ty)\b\s*((?:[^\W\d_]+\s+){1,6})")
+CODE_RE = (r"(?:\)|(?m:^)[ \t]*\d+(?:\.\d+)*[A-Z]?\d*)[ \t]*([^\d\n()]{3,40}?)\s+" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
+           + r"\s+" + NUM + r"\s*(?:tỷ|tỉ|ty)\b[\s,]*((?:[^\W\d_]+\s+){1,6})")
 
 
 def _code_lines(text):
@@ -340,7 +342,8 @@ def parse_facts(text):
         if "dims" not in F and 2 <= c["w"] <= 40 and 4 <= c["l"] <= 120:
             F["dims"] = (c["w"], c["l"])
         if 1 <= c["floors"] <= 15:
-            F.setdefault("floors", c["floors"])
+            # số tầng trong mã tin là số chủ nhà đăng (tính cả sân thượng): tin hơn đếm "1 trệt 2 lầu"
+            F["floors"] = max(F.get("floors") or 0, c["floors"])
         F.setdefault("price", c["price"])
     m = re.search(r"nở hậu\s*" + NUM, low)
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)

@@ -925,6 +925,7 @@ def _styled(img, xy, text, font, style):
     """Chữ kiểu sprite của Di: r5 (đỏ viền trắng, quầng hồng), y7 (vàng viền đen, quầng vàng),
     y2 (vàng nổi khối đen 3D), n8 (neon đỏ, lõi trắng)."""
     from PIL import Image, ImageDraw, ImageFilter
+    text = unicodedata.normalize("NFC", text)
     W, H = img.size
     x, y = xy
     def layer():
@@ -1023,7 +1024,9 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
     img.alpha_composite(fr, (FX, FY))
     # lớp khung riêng để video hiện khung trước rồi chữ sau (giống mẫu)
     img.save(path.replace(".png", "_frame.png"))
-    PH = find_font(font_dirs, ("Phudu-Variable.ttf", "Phudu"))
+    # Phudu đặt dấu sắc chữ hoa sát đầu chữ, viền trắng nuốt mất dấu ("TÂN PHU" trong video):
+    # dùng Be Vietnam Pro Black (dấu tách rõ), không có mới quay về Phudu
+    PH = find_font(font_dirs, ("BeVietnamPro-Black.ttf",)) or find_font(font_dirs, ("Phudu-Variable.ttf", "Phudu"))
     MO = find_font(font_dirs, ("Montserrat-Black.ttf", "Montserrat_900Black.ttf", "Montserrat"))
     DG = find_font(font_dirs, ("DelaGothicOne-Regular.ttf", "DelaGothic"))
     BU = find_font(font_dirs, ("Bungee-Regular.ttf", "Bungee"))

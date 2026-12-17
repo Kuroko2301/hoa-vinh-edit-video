@@ -1,0 +1,24 @@
+# Bộ công cụ edit: skill chọn công cụ nào, kiểu nào
+
+Mỗi skill là 1 tệp ZIP có `skill.json` (+ font, logo, khung form, âm thanh). Web đọc `skill.json` rồi **chỉ mở
+những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill không ghi thì dùng mặc định (tắt hoặc kiểu cơ bản).
+
+| Công cụ | Mục trong skill.json | Các kiểu có sẵn |
+| --- | --- | --- |
+| Nghe lời nói | `whisper` | `model`: `large-v3` (chuẩn nhất, mặc định skill EVA), `large-v3-turbo` (nhanh gấp đôi); `prompt`: tên riêng hay gặp; `fix_words`: {"chữ sai": "chữ đúng"} |
+| Cắt lặng, từ đệm | `cut` | `max_gap` (giây lặng tối đa), `fillers` (à, ừ, ờ…), `retakes` (cắt chỗ nói vấp nói lại), `stretch` + `max_syllable` (cắt chữ ngân dài dính "ờ…") |
+| Sửa giọng nói sai thông số | `voice_fix` | `kinds`: price, floors, rooms, width, length, area; `cover`: che miệng bằng B-roll |
+| Màu | `grade` | `preset`: `mat_sang` (EVA), `trong_treo`, `natural`, `sang_trong`, `dien_anh`; hoặc `filter` ffmpeg riêng |
+| Tiêu đề mở đầu | `title` | `style`: `sieu_ngan` (📍 đường • quận / câu to vàng / kích thước • tầng • giá), `hook_stack` (Vườn Lài), mặc định 3 dòng; `hook_mode`: `auto` (máy ghép câu hỏi tò mò), `strong` (điểm mạnh tin đăng); `until_form`, `exact_price`, `sizes`, `y`, `fonts` |
+| Chữ nhấn | `emphasis` | `style`: `board` (nhãn nhỏ + chữ to Anton, kiểu Claude edit), `sticker` (Vườn Lài), mặc định (chữ vàng pop) |
+| Thẻ motion | `mograph` | `kinds`: `mg_route` (cách mặt tiền / hẻm N m), `mg_dims` (lô đất ngang x dài, nở hậu, m²), `mg_floors` (ngôi nhà từng tầng), `mg_price` (CHỦ CHÀO giá); `y`, `accent`, `bg` |
+| Phụ đề | `subtitles` | `font`, `size`, `y`, `words_per_line`, `highlight` (màu chữ đang nói), `uppercase` |
+| Cảnh trám (B-roll) | `broll` | `mode`: `full` (toàn khung) / `card` (thẻ ngang, nền mờ); `placement`: `smart`; `match` (máy nhìn hình, chèn đúng lúc người nói nhắc tới cảnh đó), `min`, `max`, `length`, `start` |
+| Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay) |
+| Khung giá / thẻ thông số / bản đồ | `price_box`, `spec_card`, `map` | bật `enabled` |
+| Logo | `logo` | `file`, `width`, `y`, `opacity` |
+| Form cuối | `form` | `frame` (ảnh khung), `trigger` (câu bắt đầu form), `loai`, `rooms_short`, `animate` |
+| Âm thanh hiệu ứng | `sfx` | gắn tệp cho từng lúc: `title`, `emphasis`, `mg`, `broll`, `price`, `spec`, `map`, `form` |
+| Nhạc nền | `audio` | `music`, `music_db`, `denoise`, `loudnorm` |
+
+Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
