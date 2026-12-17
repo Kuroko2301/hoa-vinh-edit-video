@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
-          key: hf-models-v3-turbo-vieneu
+          key: hf-models-v4-large-v3-turbo-vieneu-clip
 
       - name: "Chuẩn bị: cài ffmpeg và thư viện"
         run: |
@@ -66,6 +66,8 @@ jobs:
         if: steps.hfcache.outputs.cache-hit != 'true'
         run: |
           python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')"
+          python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3', device='cpu', compute_type='int8')"
+          python -c "from huggingface_hub import hf_hub_download as d; d('Xenova/clip-vit-base-patch32', 'onnx/vision_model_quantized.onnx')" || echo "Chưa tải được mô hình nhìn hình B-roll"
           python -c "from vieneu import Vieneu; Vieneu()" || echo "Chưa tải được mô hình giọng nói, lần sửa giọng sẽ tự tải"
 
       - name: "Chuẩn bị: skill đã lưu"
