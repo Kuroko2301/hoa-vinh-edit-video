@@ -46,8 +46,9 @@ DEFAULTS = {
         "outline": "#000000", "y": 560, "duration": 2.0,
         "kinds": ["price", "area", "dims", "floors", "rooms", "district"],
     },
+    # hook_mode "auto": dòng giữa là câu hỏi tò mò tự ghép theo mẫu (hooks.py); "strong": điểm mạnh tin đăng
     "title": {
-        "enabled": False, "auto": False, "lines": [], "hook": "", "duration": 5.0,
+        "enabled": False, "auto": False, "lines": [], "hook": "", "hook_mode": "strong", "duration": 5.0,
         "until_form": False, "exact_price": False,
         "font": "Be Vietnam Pro Black", "size": 92, "color": "#FFFFFF", "accent": "#FFE000",
         "y": [460, 590, 715],
@@ -1436,7 +1437,13 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         top_strong = strong if re.search(r"MẶT TIỀN|CĂN GÓC|MẶT PHỐ", strong) else ""
         # dòng giữa = điểm mạnh nhất của căn: ưu tiên tin đăng trong Drive (mặt tiền > tiện ích kế bên
         # như "KẾ BÊN AEON TÂN PHÚ" > hẻm...), rồi lời nói, rồi câu mặc định
-        hook = (tit.get("hook", "") or top_strong or land or strong or strong_point(words)
+        auto_hook = ""
+        if tit.get("hook_mode") == "auto" and not tit.get("hook"):
+            import hooks
+            auto_hook = hooks.pick(words, highlights, cfg.get("_facts") or {}, cfg.get("_hook_seed", ""),
+                                   tit.get("hook_templates"), no_price=bool(price))
+            info["hook"] = auto_hook
+        hook = (tit.get("hook", "") or auto_hook or top_strong or land or strong or strong_point(words)
                 or tit.get("hook_fallback", ""))
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
@@ -1928,7 +1935,11 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         log("Thẻ motion / chữ nhấn: " + (", ".join(
             f"{it['kind'][3:] if it['kind'].startswith('mg_') else it['main']} {it['t0']:.1f}s" for it in boards)
             or "không có"))
+    cfg["_facts"] = S.get("facts") or {}
+    cfg["_hook_seed"] = os.path.basename(S.get("voice") or "") + "|" + str((S.get("facts") or {}).get("street", ""))
     info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy, boards)
+    if info.get("hook"):
+        log(f"Câu hook tự ghép: {info['hook']}")
     out = os.path.join(workdir, "video_edit.mp4")
     ins = ["-i", base, "-i", voice_wav]
     fg = ["[0:v]setpts=PTS-STARTPTS[b0]"]
