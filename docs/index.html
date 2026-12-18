@@ -151,6 +151,23 @@
   .mxh .bai .l{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
   .mxh .bai a{color:#7FE3C2}
   .mxh .bai .x{background:none;border:1px solid #2B4A42;color:var(--muted);border-radius:9px;padding:4px 10px;font-size:12.5px;cursor:pointer;margin-top:6px}
+  .dd-nav{display:flex;align-items:center;justify-content:space-between;background:#17100E;border:1px solid var(--line);border-radius:14px;padding:6px;margin-bottom:10px}
+  .dd-nav button{background:#2C211D;border:1px solid var(--line);color:var(--text);border-radius:10px;width:44px;height:38px;font-size:22px;cursor:pointer}
+  .dd-nav b{font-size:16px}
+  .dd-tong{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .dd-tong span{background:#17100E;border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13.5px}
+  .dd-bai{display:flex;gap:10px;border-top:1px solid var(--line);padding:12px 0}
+  .dd-bai img,.dd-bai .noimg{width:54px;height:96px;object-fit:cover;border-radius:8px;background:#000;flex:none;display:grid;place-items:center;font-size:22px}
+  .dd-bai .nd{flex:1;min-width:0}
+  .dd-bai .gio{font-weight:700;font-size:14.5px}
+  .dd-bai .tieude{color:var(--muted);font-size:13.5px;margin:2px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dd-bai .kenh{display:flex;flex-wrap:wrap;gap:6px}
+  .dd-bai .kenh a,.dd-bai .kenh span{font-size:12.5px;border-radius:999px;padding:4px 9px;border:1px solid var(--line);text-decoration:none;color:var(--text);background:#17100E}
+  .dd-bai .kenh .xong{border-color:#2E8C74;background:#123A31;color:#BFF0DF}
+  .dd-bai .kenh .hong{border-color:#7A1616;background:#3A1414;color:#ffb3b3}
+  .dd-bai .loi{color:var(--muted);font-size:12px;margin-top:4px}
+  .dd-bai .x{background:none;border:1px solid var(--line);color:var(--muted);border-radius:9px;padding:4px 10px;font-size:12.5px;cursor:pointer;margin-top:6px}
+  .dd-bai.huy{opacity:.5}
   .err{color:var(--err);font-size:14.5px;margin-top:10px;white-space:pre-wrap}
   .hist{margin-top:14px;font-size:14px;color:var(--muted)}
   .hist a{color:var(--pink)}
@@ -279,6 +296,12 @@ if(NHUNG) document.documentElement.classList.add('nhung');
     <div class="ttl"><div class="num">4</div><h2>Video đã edit xong</h2></div>
     <div id="result"><p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p></div>
     <div class="hist" id="hist"></div>
+  </section>
+  <section class="card" id="dadang">
+    <div class="ttl"><div class="num">📋</div><h2>Đã đăng mạng xã hội</h2></div>
+    <div class="dd-nav"><button id="ddTruoc" aria-label="Ngày trước">‹</button><b id="ddNgay">Hôm nay</b><button id="ddSau" aria-label="Ngày sau">›</button></div>
+    <div class="dd-tong" id="ddTong"></div>
+    <div id="ddDs"><p class="empty">Đang tải…</p></div>
   </section>
 
   <p class="foot" id="foot">Máy edit miễn phí của GitHub: video được giữ 3 ngày, nhớ tải về nha.</p>
@@ -475,7 +498,7 @@ async function enterApp(fresh, tries=0){
   $('#myrole').textContent = me.role==='admin' ? 'Admin' : 'Người dùng';
   $('#adminbox').hidden = me.role!=='admin';
   if(me.role==='admin') loadUsers();
-  validate(); renderHist(null);
+  validate(); renderHist(null); veDaDang();
   const job = LS.get('job', null);
   if(job && job.owner===me.id){ if(LS.get('job_status','')==='done') poll(); else startPoll(); }
   else if(job){ LS.set('job',null); LS.set('job_status',''); }
@@ -821,7 +844,7 @@ async function veMxh(job){
         hen_gio: ngay ? null : henLuc(gioD).toISOString(),
         bia: bia==='tu_dong' ? 'tu_dong' : (bia && bia.path) || null, vi_tri: viTri || null});
       toast(ngay ? 'Đã gửi, app đang đăng 📤' : 'Đã hẹn đăng lúc ' + fmtHen(new Date(kq.hen_gio)) + ' ✅');
-      dsMxh(job);
+      dsMxh(job); ddLech = 0; veDaDang();
     }catch(e){ if(!(e instanceof AuthErr)) toast(e.message); }
     b.disabled = false; b.textContent = '📤 Đăng lên đa nền tảng';
   };
@@ -845,10 +868,54 @@ async function dsMxh(job){
   }).join('');
   el.querySelectorAll('[data-huy]').forEach(x=> x.onclick = async ()=>{
     if(x.dataset.ok!=='1'){ x.dataset.ok='1'; x.textContent='Bấm lần nữa để huỷ'; return; }
-    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); dsMxh(job); }catch(e){ toast(e.message); }
+    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); dsMxh(job); veDaDang(); }catch(e){ toast(e.message); }
   });
   if(dang) mxhTimer = setTimeout(()=>dsMxh(job), 20000);
 }
+
+// ===== Khung "Đã đăng mạng xã hội" theo ngày (18/12/2026) =====
+let ddLech = 0, ddTimer = null;
+const TEN_NGAY = l => l===0 ? 'Hôm nay' : l===-1 ? 'Hôm qua' : l===1 ? 'Ngày mai' : null;
+async function veDaDang(){
+  clearTimeout(ddTimer);
+  const box = $('#ddDs'); if(!box) return;
+  const d0 = new Date(); d0.setHours(0,0,0,0); d0.setDate(d0.getDate()+ddLech);
+  const d1 = new Date(d0); d1.setDate(d1.getDate()+1);
+  $('#ddNgay').textContent = (TEN_NGAY(ddLech) ? TEN_NGAY(ddLech)+' · ' : '') + d0.toLocaleDateString('vi-VN',{weekday:'short',day:'2-digit',month:'2-digit'});
+  let r; try{ r = await api('da_dang_ds', {tu: d0.toISOString(), den: d1.toISOString()}); }
+  catch(e){ if(!(e instanceof AuthErr)) box.innerHTML = '<p class="empty">Chưa tải được: '+esc(e.message)+'</p>'; return; }
+  const bai = r.bai || [];
+  const dem = {xong:0, cho:0, hong:0};
+  bai.forEach(b=> b.kenh.forEach(k=>{ if(k.trang_thai==='xong') dem.xong++; else if(['cho','loi','dang_dang'].includes(k.trang_thai)) dem.cho++; else if(k.trang_thai==='hong') dem.hong++; }));
+  $('#ddTong').innerHTML = bai.length ? `<span>🎬 ${bai.length} video</span><span>✅ ${dem.xong} lượt đã đăng</span>`+(dem.cho?`<span>⏳ ${dem.cho} đang chờ</span>`:'')+(dem.hong?`<span>❌ ${dem.hong} lỗi</span>`:'') : '';
+  if(!bai.length){ box.innerHTML = '<p class="empty">Ngày này chưa có video nào đăng hay hẹn đăng.</p>'; return; }
+  const TT = {cho:'⏳', dang_dang:'📤', loi:'🔁', hong:'❌', huy:'⛔', xong:'✅'};
+  let conCho = false;
+  box.innerHTML = bai.map(b=>{
+    const huy = b.kenh.length && b.kenh.every(k=>k.trang_thai==='huy');
+    const cho = b.kenh.some(k=>['cho','loi'].includes(k.trang_thai));
+    if(b.kenh.some(k=>['cho','loi','dang_dang'].includes(k.trang_thai))) conCho = true;
+    const tl = new Date(b.hen_gio) > Date.now() ? 'Hẹn ' : '';
+    const loi = b.kenh.filter(k=>k.trang_thai==='hong' && k.loi_gan_nhat).map(k=>`${(MXH_TEN[k.kenh_mxh?.nen_tang]||['',''])[1]}: ${k.loi_gan_nhat}`);
+    return `<div class="dd-bai${huy?' huy':''}">
+      ${b.anh ? `<img src="${esc(b.anh)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=noimg>🎬</div>'">` : '<div class="noimg">🎬</div>'}
+      <div class="nd"><div class="gio">🕐 ${tl}${esc(new Date(b.hen_gio).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}))}${b.vi_tri?' · 📍 '+esc(b.vi_tri):''}${huy?' · Đã huỷ':''}</div>
+        <div class="tieude">${esc((b.noi_dung||'').split('\n')[0])}</div>
+        <div class="kenh">${b.kenh.map(k=>{ const t = (MXH_TEN[k.kenh_mxh?.nen_tang]||['','?'])[1];
+          return k.trang_thai==='xong' && k.link_bai ? `<a class="xong" href="${esc(k.link_bai)}" target="_blank" rel="noopener">✅ ${esc(t)} ↗</a>` : `<span class="${k.trang_thai==='xong'?'xong':k.trang_thai==='hong'?'hong':''}">${TT[k.trang_thai]||''} ${esc(t)}</span>`; }).join('')}</div>
+        ${loi.length?`<div class="loi">${loi.map(esc).join('<br>')}</div>`:''}
+        ${cho?`<button class="x" data-huy="${b.id}">Huỷ hẹn đăng</button>`:''}</div></div>`;
+  }).join('');
+  box.querySelectorAll('[data-huy]').forEach(x=> x.onclick = async ()=>{
+    if(x.dataset.ok!=='1'){ x.dataset.ok='1'; x.textContent='Bấm lần nữa để huỷ'; return; }
+    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); veDaDang(); }catch(e){ toast(e.message); }
+  });
+  if(conCho) ddTimer = setTimeout(veDaDang, 30000);
+}
+document.addEventListener('DOMContentLoaded', ()=>{
+  const t = $('#ddTruoc'), s2 = $('#ddSau'); if(!t) return;
+  t.onclick = ()=>{ ddLech--; veDaDang(); }; s2.onclick = ()=>{ ddLech++; veDaDang(); };
+});
 
 function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }

@@ -402,6 +402,33 @@ Deno.serve(async (req) => {
         throw new HttpError(400, loi);
       }
 
+      case "da_dang_ds": {
+        // khung "Đã đăng": mọi bài Edit Video của người dùng có giờ đăng trong khoảng ngày đang xem
+        const tu = new Date(String(body.tu || "")), den = new Date(String(body.den || ""));
+        if (isNaN(+tu) || isNaN(+den) || +den - +tu > 8 * 86400e3) throw new HttpError(400, "Ngày không hợp lệ.");
+        const { data: bais } = await admin.from("bai_dang").select("id,hen_gio,noi_dung,nguon,trang_thai")
+          .eq("tac_gia_id", me.id).like("nguon", "edit_video:%").gte("hen_gio", tu.toISOString()).lt("hen_gio", den.toISOString())
+          .order("hen_gio", { ascending: false }).limit(60);
+        const ids = (bais || []).map((b: any) => b.id);
+        const [{ data: ls }, { data: md }] = ids.length ? await Promise.all([
+          admin.from("dang_len_kenh").select("bai_dang_id,trang_thai,link_bai,loi_gan_nhat,dang_luc,kenh_mxh(nen_tang,ten_kenh)").in("bai_dang_id", ids).order("id"),
+          admin.from("media").select("bai_dang_id,loai,noi_luu,duong_dan").in("bai_dang_id", ids).in("loai", ["video", "bia", "vi_tri"]),
+        ]) : [{ data: [] }, { data: [] }];
+        const out = [];
+        for (const b of bais || []) {
+          const m = (md || []).filter((x: any) => x.bai_dang_id === b.id);
+          const bia = m.find((x: any) => x.loai === "bia");
+          let anh = "";
+          if (bia?.noi_luu === "url") anh = bia.duong_dan;
+          else if (bia?.noi_luu === "storage") anh = (await admin.storage.from("dang-bai").createSignedUrl(bia.duong_dan, 3600)).data?.signedUrl || "";
+          out.push({ id: b.id, hen_gio: b.hen_gio, noi_dung: String(b.noi_dung || "").slice(0, 200), job_id: String(b.nguon).slice(11),
+            video: m.find((x: any) => x.loai === "video")?.duong_dan || "", anh,
+            vi_tri: String(m.find((x: any) => x.loai === "vi_tri")?.duong_dan || "").split("|")[1] || "",
+            kenh: (ls || []).filter((x: any) => x.bai_dang_id === b.id).map(({ bai_dang_id, ...x }: any) => x) });
+        }
+        return json({ bai: out });
+      }
+
       default:
         throw new HttpError(400, "Yêu cầu không hợp lệ.");
     }
