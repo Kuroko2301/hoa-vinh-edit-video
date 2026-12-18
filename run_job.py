@@ -119,7 +119,7 @@ def download_local(url, dest, log):
     if plan:
         return (files, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
                 [os.path.join(dest, r) for r in plan[2]])
-    return files, None, None
+    return files, None, None, pipeline.split_info_files(files, log)
 
 
 def main():

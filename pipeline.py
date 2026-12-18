@@ -596,7 +596,7 @@ def plan_eva_folder(rels, log):
     <căn>/IMG_xxxx.PNG        -> ảnh tin đăng, không dùng làm cảnh trám
     Trả về (voice_rel, filler_rels) hoặc None nếu không phải cấu trúc này."""
     media = [r for r in rels if os.path.splitext(r)[1].lower() in VIDEO_EXT | AUDIO_EXT | IMAGE_EXT]
-    skip = lambda r: any("video goc" in f or f in ("goc", "da edit", "thanh pham") for f in _folders(r))
+    skip = _skip_rel
     media = [r for r in media if not skip(r)]
     review = [r for r in media if any("review" in f for f in _folders(r))
               and os.path.splitext(r)[1].lower() in VIDEO_EXT | AUDIO_EXT]
@@ -617,6 +617,57 @@ def plan_eva_folder(rels, log):
         + f" · {len(fill)} cảnh trám trong Source"
         + (f" · {len(info)} tệp thông tin căn" if info else ""))
     return voice, fill, info
+
+
+def _skip_rel(rel):
+    """Thư mục không đụng tới: video gốc chưa cắt, bản đã edit."""
+    return any("video goc" in f or f in ("goc", "da edit", "thanh pham") for f in _folders(rel))
+
+
+LISTING_WORDS = ["gia", "ty", "trieu", "m2", "phuong", "quan", "duong", "hem", "ngang", "dai", "dien tich",
+                 "phong ngu", "wc", "tang", "lau", "so hong", "shr", "lien he", "chi tiet", "mo ta", "ban nha"]
+
+
+def looks_like_listing(path, log=None):
+    """Ảnh này là ảnh chụp màn hình tin đăng (đầy chữ, có SĐT) chứ không phải ảnh nhà?
+    Ảnh tin đăng thì đọc lấy thông tin căn và KHÔNG được chèn vào video làm cảnh trám."""
+    name = strip_accents(os.path.basename(path))
+    if any(w in name for w in ("screenshot", "screen shot", "chup man hinh", "tin dang", "thong tin")):
+        return True
+    try:
+        from PIL import Image
+        if path.lower().endswith((".heic", ".heif")):
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        im = Image.open(path)
+        exif = im.getexif()
+        if exif.get(271) and exif.get(272):   # ảnh camera gốc (có hãng + đời máy) -> ảnh nhà thật
+            return False
+        im = im.convert("L")
+        if im.width > 1000:
+            im = im.resize((1000, round(im.height * 1000 / im.width)))
+        tmp = path + ".probe.png"
+        im.save(tmp)
+        r = subprocess.run(["tesseract", tmp, "-", "-l", "eng"], capture_output=True, text=True, timeout=60)
+        os.remove(tmp)
+    except Exception as e:  # noqa: BLE001
+        if log:
+            log(f"Không kiểm tra được ảnh {os.path.basename(path)} ({e})")
+        return False
+    text = strip_accents(r.stdout)
+    words = re.findall(r"[a-z0-9]{3,}", text)
+    keys = sum(1 for w in LISTING_WORDS if re.search(r"\b" + w + r"\b", text))
+    return len(words) >= 40 or (len(words) >= 15 and keys >= 3)
+
+
+def split_info_files(paths, log):
+    """Thư mục để chung (không theo cấu trúc EVA): tách ảnh tin đăng + tệp chữ ra khỏi cảnh trám."""
+    info = []
+    for p in paths:
+        ext = os.path.splitext(p)[1].lower()
+        if ext in (".txt", ".md") or (ext in IMAGE_EXT and looks_like_listing(p, log)):
+            info.append(p)
+    return info
 
 
 def gdown_call(fn, **kw):
@@ -647,7 +698,16 @@ def download_drive(url, dest, log):
         raise RuntimeError("Không đọc được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
     items = {os.path.relpath(it.local_path, dest): it for it in listing}
     plan = plan_eva_folder(list(items), log)
-    want = [plan[0]] + plan[1] + plan[2] if plan else list(items)
+    if plan:
+        want = [plan[0]] + plan[1] + plan[2]
+    else:
+        # thư mục để chung: tải video/ảnh/tệp chữ, bỏ thư mục "Video gốc"/"Đã edit"
+        want = [r for r in items if not _skip_rel(r)
+                and os.path.splitext(r)[1].lower() in VIDEO_EXT | AUDIO_EXT | IMAGE_EXT | {".txt", ".md"}]
+        want.sort(key=_natkey)
+        if not want:
+            raise RuntimeError("Thư mục Drive không có video / ảnh nào.")
+        log(f"Thư mục để chung (không có thư mục 'Video review'): tải {len(want)} tệp, tự chọn video review")
     got = []
     for rel in want:
         it = items[rel]
@@ -660,7 +720,11 @@ def download_drive(url, dest, log):
     if plan:
         return (got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
                 [os.path.join(dest, r) for r in plan[2]])
-    return got, None, None
+    info = split_info_files(got, log)
+    if info:
+        log(f"Ảnh tin đăng / tệp thông tin căn (không chèn vào video): "
+            + ", ".join(os.path.basename(p) for p in info))
+    return got, None, None, info
 
 
 def heic_to_jpg(path, log):
@@ -676,6 +740,24 @@ def heic_to_jpg(path, log):
     except Exception as e:  # noqa
         log(f"Bỏ qua ảnh HEIC không đọc được: {os.path.basename(path)} ({e})")
         return None
+
+
+def mean_volume(path, secs=60):
+    """Độ to trung bình (dB) của tiếng trong clip. Người cầm máy nói gần mic: ~-12..-22 dB;
+    cảnh quay im lặng / tiếng xe xa: dưới -30 dB."""
+    try:
+        r = subprocess.run(["ffmpeg", "-nostats", "-t", str(secs), "-i", path, "-vn", "-af", "volumedetect",
+                            "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+        m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
+        return float(m.group(1)) if m else -99.0
+    except Exception:  # noqa: BLE001
+        return -99.0
+
+
+def review_takes(cands, infos, min_sec=25.0, min_db=-30.0):
+    """Clip nào là video review (dài, có người nói to rõ) trong thư mục để chung."""
+    return [f for f in cands if infos[f]["kind"] == "video" and infos[f]["duration"] >= min_sec
+            and mean_volume(f) >= min_db]
 
 
 def classify(files, log, voice_hint=None, filler_hint=None):
@@ -719,6 +801,18 @@ def classify(files, log, voice_hint=None, filler_hint=None):
         return voice_hint, infos[voice_hint], fl
     named = [f for f in cands if score(f)[0] and not score(f)[1]]
     audios = [f for f in cands if infos[f]["kind"] == "audio"]
+    takes = [] if (named or audios) else review_takes(cands, infos)
+    if takes:
+        # thư mục để chung: nhiều clip dài có người nói = các video review -> lấy video đầu tiên
+        # (giống cấu trúc EVA), các video review còn lại KHÔNG làm cảnh trám (lộ người nói, lệch khẩu hình)
+        takes.sort(key=lambda f: _natkey(os.path.basename(f)))
+        voice = takes[0]
+        fillers = [f for f, i in infos.items() if f not in takes and i["kind"] in ("video", "image")]
+        log(f"Voice gốc: {os.path.basename(voice)} ({infos[voice]['duration']:.0f}s), video review đầu tiên"
+            + (f" (còn {len(takes) - 1} video review khác chờ lần sau, không dùng làm cảnh trám: "
+               + ", ".join(os.path.basename(f) for f in takes[1:]) + ")" if len(takes) > 1 else "")
+            + f" · Cảnh trám: {len(fillers)} tệp")
+        return voice, infos[voice], [(f, infos[f]) for f in fillers]
     pool = named or audios or cands
     voice = max(pool, key=lambda f: infos[f]["duration"])
     fillers = [f for f, i in infos.items() if f != voice and i["kind"] in ("video", "image")]
