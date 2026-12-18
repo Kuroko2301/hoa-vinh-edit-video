@@ -119,6 +119,26 @@
   .btn{flex:1;text-align:center;text-decoration:none;border-radius:14px;padding:14px;font-weight:700;font-size:16px;cursor:pointer;border:0}
   .btn.p{background:var(--gold);color:#2a1a10}
   .btn.s{background:#2C211D;color:var(--text);border:1.5px solid var(--line)}
+  .mxh{margin-top:16px;background:#0F2A24;border:1.5px solid #1F6B5A;border-radius:18px;padding:14px}
+  .mxh h4{margin:0 0 10px;font-size:16px;color:#BFF0DF}
+  .mxh .gio{display:flex;align-items:center;gap:10px;background:#123A31;border:1.5px solid #2E8C74;border-radius:14px;padding:10px 12px;font-weight:700;color:#BFF0DF}
+  .mxh .gio input{margin-left:auto;background:#0B1F1A;color:#fff;border:1px solid #2E8C74;border-radius:10px;padding:6px 8px;font-size:16px;width:auto}
+  .mxh .kenh{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .mxh .kenh button{flex:1 1 45%;display:flex;align-items:center;gap:8px;background:#0B1F1A;border:1.5px solid #2B4A42;color:var(--text);border-radius:12px;padding:10px;font-size:14px;cursor:pointer;text-align:left}
+  .mxh .kenh button.on{border-color:#5BD3AE;background:#15493C}
+  .mxh .kenh button:disabled{opacity:.45;cursor:not-allowed}
+  .mxh .kenh small{display:block;color:var(--muted);font-size:12px}
+  .mxh .kenh i{font-style:normal;font-size:18px}
+  .mxh textarea{width:100%;margin-top:10px;min-height:84px;background:#0B1F1A;color:var(--text);border:1.5px solid #2B4A42;border-radius:12px;padding:10px;font-size:16px;font-family:inherit}
+  .mxh .ngay{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px;color:#BFF0DF}
+  .mxh .ngay input{width:20px;height:20px}
+  .mxh .btn.dang{background:#0F6B5A;color:#fff;border:0}
+  .mxh .hen{color:#9FDCC8;font-size:13.5px;text-align:center;margin:8px 0 0}
+  .mxh .ds{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+  .mxh .bai{background:#0B1F1A;border:1px solid #2B4A42;border-radius:12px;padding:10px;font-size:13.5px}
+  .mxh .bai .l{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
+  .mxh .bai a{color:#7FE3C2}
+  .mxh .bai .x{background:none;border:1px solid #2B4A42;color:var(--muted);border-radius:9px;padding:4px 10px;font-size:12.5px;cursor:pointer;margin-top:6px}
   .err{color:var(--err);font-size:14.5px;margin-top:10px;white-space:pre-wrap}
   .hist{margin-top:14px;font-size:14px;color:var(--muted)}
   .hist a{color:var(--pink)}
@@ -680,6 +700,86 @@ async function poll(){
 function startPoll(){ stopPoll(); poll(); pollTimer = setInterval(poll, 5000); }
 function stopPoll(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; }
 
+
+// ===== Đăng lên đa nền tảng (18/12/2026): dùng robot đăng bài của Hoa Vinh City =====
+const MXH_TEN = {facebook_page:['📘','Facebook'], instagram:['📸','Instagram'], threads:['🧵','Threads'], youtube:['▶️','YouTube']};
+let mxhTimer = null;
+function henLuc(gio){ // lần tới của giờ mặc định (hôm nay, đã qua thì ngày mai)
+  const [h,m] = (gio||'19:00').split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0);
+  if(d.getTime() < Date.now() + 2*60e3) d.setDate(d.getDate()+1);
+  return d;
+}
+const fmtHen = d => d.toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'});
+async function veMxh(job){
+  const box = $('#mxh'); if(!box) return;
+  let r; try{ r = await api('mxh_kenh'); }catch(e){ box.innerHTML = '<p class="hen">Chưa tải được kênh: '+esc(e.message)+'</p>'; return; }
+  const gio = LS.get('gio_dang', null) || r.gio_dang || '19:00';
+  const chon = new Set(LS.get('mxh_chon', null) || (r.kenh||[]).filter(k=>k.trang_thai==='hoat_dong').map(k=>k.id));
+  const theoNT = {}; (r.kenh||[]).forEach(k=>{ (theoNT[k.nen_tang] = theoNT[k.nen_tang] || []).push(k); });
+  const nut = Object.keys(MXH_TEN).map(nt=>{
+    const ds = theoNT[nt] || [];
+    if(!ds.length) return `<button disabled><i>${MXH_TEN[nt][0]}</i><span>${MXH_TEN[nt][1]}<small>Chưa kết nối</small></span></button>`;
+    return ds.map(k=>{ const ok = k.trang_thai==='hoat_dong';
+      return `<button data-k="${k.id}" class="${ok&&chon.has(k.id)?'on':''}" ${ok?'':'disabled'}><i>${MXH_TEN[nt][0]}</i><span>${MXH_TEN[nt][1]}<small>${esc(ok?k.ten_kenh:'Cần kết nối lại')}</small></span></button>`; }).join('');
+  }).join('');
+  const thieu = Object.keys(MXH_TEN).some(nt=>!theoNT[nt]);
+  box.innerHTML = `<h4>📣 Đăng lên mạng xã hội</h4>
+    <label class="gio">🕐 Đặt thời gian đăng mặc định <input type="time" id="gioDang" value="${esc(gio)}"></label>
+    <div class="kenh" id="mxhKenh">${nut}</div>
+    ${thieu?'<p class="hen">Kênh nào chưa kết nối thì vào app Hoa Vinh City, mục <b>Kết nối mạng xã hội</b> để nối nha.</p>':''}
+    <textarea id="mxhNd" placeholder="Nội dung bài đăng. Dòng đầu tiên sẽ làm tiêu đề YouTube.">${esc(LS.get('mxh_nd_'+job.id,''))}</textarea>
+    <label class="ngay"><input type="checkbox" id="mxhNgay"> Đăng ngay, không chờ giờ</label>
+    <button class="btn full dang" id="mxhDang">📤 Đăng lên đa nền tảng</button>
+    <p class="hen" id="mxhHen"></p>
+    <div class="ds" id="mxhDs"></div>`;
+  const capNhatHen = ()=>{ const ngay = $('#mxhNgay').checked;
+    $('#mxhHen').textContent = ngay ? 'App sẽ đăng ngay khi bạn bấm nút.' : 'App sẽ tự đăng lúc ' + fmtHen(henLuc($('#gioDang').value)) + ' theo giờ đã đặt.'; };
+  capNhatHen();
+  $('#gioDang').onchange = ()=>{ LS.set('gio_dang', $('#gioDang').value || '19:00'); capNhatHen(); };
+  $('#mxhNgay').onchange = capNhatHen;
+  $('#mxhNd').oninput = ()=> LS.set('mxh_nd_'+job.id, $('#mxhNd').value);
+  box.querySelectorAll('[data-k]').forEach(b=> b.onclick = ()=>{ b.classList.toggle('on');
+    LS.set('mxh_chon', [...box.querySelectorAll('[data-k].on')].map(x=>Number(x.dataset.k))); });
+  $('#mxhDang').onclick = async ()=>{
+    const ids = [...box.querySelectorAll('[data-k].on')].map(x=>Number(x.dataset.k));
+    const nd = $('#mxhNd').value.trim();
+    if(!ids.length) return toast('Chọn ít nhất 1 kênh nha');
+    if(!nd) { $('#mxhNd').focus(); return toast('Viết vài dòng nội dung cho bài đăng nha'); }
+    const ngay = $('#mxhNgay').checked, gioD = $('#gioDang').value || '19:00';
+    const b = $('#mxhDang'); b.disabled = true; b.textContent = 'Đang gửi…';
+    try{
+      const kq = await api('dang_mxh', {job_id: job.id, kenh_ids: ids, noi_dung: nd, gio_dang: gioD,
+        hen_gio: ngay ? null : henLuc(gioD).toISOString()});
+      toast(ngay ? 'Đã gửi, app đang đăng 📤' : 'Đã hẹn đăng lúc ' + fmtHen(new Date(kq.hen_gio)) + ' ✅');
+      dsMxh(job);
+    }catch(e){ if(!(e instanceof AuthErr)) toast(e.message); }
+    b.disabled = false; b.textContent = '📤 Đăng lên đa nền tảng';
+  };
+  dsMxh(job);
+}
+async function dsMxh(job){
+  clearTimeout(mxhTimer);
+  const el = $('#mxhDs'); if(!el) return;
+  let r; try{ r = await api('dang_mxh_ds', {job_id: job.id}); }catch(e){ return; }
+  const TT = {cho:'⏳ Chờ tới giờ', dang_dang:'📤 Đang đăng', loi:'🔁 Đang thử lại', hong:'❌ Lỗi', huy:'Đã huỷ', xong:'✅ Đã đăng'};
+  let dang = false;
+  el.innerHTML = (r.bai||[]).map(b=>{
+    const conCho = b.kenh.some(k=>['cho','loi'].includes(k.trang_thai));
+    if(b.kenh.some(k=>['cho','loi','dang_dang'].includes(k.trang_thai))) dang = true;
+    return `<div class="bai"><b>🕐 ${new Date(b.hen_gio) > Date.now() ? 'Hẹn đăng' : 'Đăng'} lúc ${esc(fmtHen(new Date(b.hen_gio)))}</b>
+      ${b.kenh.map(k=>{ const t = (MXH_TEN[k.kenh_mxh?.nen_tang]||['',''])[1];
+        const tt = k.trang_thai==='xong' && k.link_bai ? `<a href="${esc(k.link_bai)}" target="_blank" rel="noopener">✅ Xem bài</a>` : (TT[k.trang_thai]||k.trang_thai);
+        const loi = ['loi','hong'].includes(k.trang_thai) && k.loi_gan_nhat ? `<div style="color:var(--muted);font-size:12px">${esc(k.loi_gan_nhat)}</div>` : '';
+        return `<div class="l"><span>${esc(t)}</span><span>${tt}</span></div>${loi}`; }).join('')}
+      ${conCho?`<button class="x" data-huy="${b.id}">Huỷ hẹn đăng</button>`:''}</div>`;
+  }).join('');
+  el.querySelectorAll('[data-huy]').forEach(x=> x.onclick = async ()=>{
+    if(x.dataset.ok!=='1'){ x.dataset.ok='1'; x.textContent='Bấm lần nữa để huỷ'; return; }
+    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); dsMxh(job); }catch(e){ toast(e.message); }
+  });
+  if(dang) mxhTimer = setTimeout(()=>dsMxh(job), 20000);
+}
+
 function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
   // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
@@ -688,7 +788,9 @@ function showResult(job, url){
     <div class="row"><a class="btn p" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>
     <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
-    iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>`;
+    iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
+    <div class="mxh" id="mxh"><p class="hen">Đang tải các kênh mạng xã hội của bạn…</p></div>`;
+  veMxh(job);
   const vid = $('#result video'); let full = false;
   const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
   vid.addEventListener('error', toFull);

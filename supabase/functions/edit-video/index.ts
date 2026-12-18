@@ -39,6 +39,7 @@ async function gh(path: string, init: RequestInit = {}) {
   });
 }
 
+const MXH = ["facebook_page", "instagram", "threads", "youtube"];
 const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/[\w\-/?=&.%]+$/;
 
 async function videoUrl(jobId: string): Promise<string | null> {
@@ -294,6 +295,71 @@ Deno.serve(async (req) => {
         return json({ github_ready: !!(await setting("github_token")),
           repo: (await setting("github_repo")) || DEFAULT_REPO });
       }
+      // ---------- Đăng lên mạng xã hội (dùng robot đăng bài sẵn có của Hoa Vinh City) ----------
+      case "mxh_kenh": {
+        const { data } = await admin.from("kenh_mxh").select("id,nen_tang,ten_kenh,trang_thai")
+          .eq("chu_so_huu_id", me.id).in("nen_tang", MXH).order("id");
+        return json({ kenh: data || [], gio_dang: await setting("gio_dang:" + me.id) });
+      }
+
+      case "dang_mxh": {
+        const { data: job } = await admin.from("ev_luot").select("*").eq("id", String(body.job_id)).maybeSingle();
+        if (!job || job.user_id !== me.id) throw new HttpError(404, "Không tìm thấy video này.");
+        if (job.status !== "done" || !job.video_url) throw new HttpError(400, "Video chưa edit xong.");
+        const noiDung = String(body.noi_dung || "").trim().slice(0, 4900);
+        if (!noiDung) throw new HttpError(400, "Bạn viết vài dòng nội dung cho bài đăng nha.");
+        const ids = (Array.isArray(body.kenh_ids) ? body.kenh_ids : []).map(Number).filter(Boolean);
+        if (!ids.length) throw new HttpError(400, "Chọn ít nhất 1 kênh để đăng nha.");
+        const { data: kenh } = await admin.from("kenh_mxh").select("id,nen_tang,trang_thai,chu_so_huu_id").in("id", ids);
+        const ok = (kenh || []).filter((k: any) => k.chu_so_huu_id === me.id && MXH.includes(k.nen_tang));
+        if (ok.length !== ids.length) throw new HttpError(403, "Có kênh không phải của bạn.");
+        const hong = ok.find((k: any) => k.trang_thai !== "hoat_dong");
+        if (hong) throw new HttpError(400, "Có kênh cần kết nối lại trong app Hoa Vinh City (Kết nối mạng xã hội).");
+        let hen = body.hen_gio ? Date.parse(String(body.hen_gio)) : Date.now();
+        if (!Number.isFinite(hen) || hen < Date.now()) hen = Date.now();
+        // video chỉ giữ 3 ngày trên máy edit → giờ đăng phải trước lúc video bị dọn
+        const han = Date.parse(job.created_at) + 3 * 86400e3 - 2 * 3600e3;
+        if (hen > han) throw new HttpError(400, "Video chỉ giữ 3 ngày, bạn chọn giờ đăng sớm hơn " +
+          new Date(han).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) + " nha.");
+        const henIso = new Date(hen).toISOString();
+        const { data: bai, error: be } = await admin.from("bai_dang").insert({ tac_gia_id: me.id, loai: "video", noi_dung: noiDung,
+          nguon: "edit_video:" + job.id, trang_thai: "da_hen", hen_gio: henIso, nguoi_duyet_id: me.id }).select("id").single();
+        if (be || !bai) throw new HttpError(500, "Không tạo được bài đăng: " + (be?.message || ""));
+        await admin.from("media").insert({ bai_dang_id: bai.id, loai: "video", thu_tu: 0, noi_luu: "url", duong_dan: job.video_url });
+        await admin.from("dang_len_kenh").insert(ok.map((k: any) => ({ bai_dang_id: bai.id, kenh_id: k.id, hen_gio: henIso, trang_thai: "cho" })));
+        if (typeof body.gio_dang === "string" && /^\d{2}:\d{2}$/.test(body.gio_dang)) {
+          await admin.from("ev_cai_dat").upsert({ key: "gio_dang:" + me.id, value: body.gio_dang, updated_at: new Date().toISOString() });
+        }
+        // đăng ngay → gọi robot luôn (không chờ lượt 5 phút)
+        if (hen <= Date.now() + 60e3) {
+          const p = fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/mxh-dang-bai`, { method: "POST",
+            headers: { Authorization: "Bearer " + jwt, "Content-Type": "application/json" }, body: JSON.stringify({ bai_dang_id: bai.id }) }).catch(() => 0);
+          // @ts-ignore EdgeRuntime có trên Supabase
+          if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(p);
+        }
+        return json({ ok: true, bai_dang_id: bai.id, hen_gio: henIso });
+      }
+
+      case "dang_mxh_ds": {
+        const { data: bais } = await admin.from("bai_dang").select("id,hen_gio,tao_luc")
+          .eq("tac_gia_id", me.id).eq("nguon", "edit_video:" + String(body.job_id)).order("id", { ascending: false }).limit(5);
+        const out: any[] = [];
+        for (const b of bais || []) {
+          const { data: l } = await admin.from("dang_len_kenh").select("id,trang_thai,link_bai,loi_gan_nhat,hen_gio,kenh_mxh(nen_tang,ten_kenh)")
+            .eq("bai_dang_id", b.id).order("id");
+          out.push({ ...b, kenh: l || [] });
+        }
+        return json({ bai: out });
+      }
+
+      case "huy_dang_mxh": {
+        const { data: b } = await admin.from("bai_dang").select("id,tac_gia_id").eq("id", Number(body.bai_dang_id)).maybeSingle();
+        if (!b || b.tac_gia_id !== me.id) throw new HttpError(404, "Không tìm thấy bài này.");
+        await admin.from("dang_len_kenh").update({ trang_thai: "huy" }).eq("bai_dang_id", b.id).in("trang_thai", ["cho", "loi"]);
+        await admin.from("bai_dang").update({ trang_thai: "huy" }).eq("id", b.id);
+        return json({ ok: true });
+      }
+
       default:
         throw new HttpError(400, "Yêu cầu không hợp lệ.");
     }
