@@ -1,0 +1,2 @@
+[functions.studio]
+verify_jwt = false

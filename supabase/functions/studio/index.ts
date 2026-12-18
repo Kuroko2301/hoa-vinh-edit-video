@@ -4,7 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-hv-token",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const WORKFLOW = "edit-video.yml";
@@ -13,6 +13,15 @@ const DEFAULT_REPO = "Kuroko2301/hoa-vinh-edit-video";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+
+// Vào thẳng từ app Hoa Vinh City (18/12, Di): web chạy trong khung của app, gửi kèm phiên đăng nhập
+// Hoa Vinh City (x-hv-token). Máy chủ hỏi lại Supabase Hoa Vinh City xem phiên có thật không, rồi chỉ
+// cho các tài khoản Hoa Vinh City được mở (HV_EDIT_MO) vào, không cần đăng nhập/đăng ký riêng nữa.
+const HV_URL = "https://tvyitklexxtcbjyzjifp.supabase.co";
+const HV_KEY = "sb_publishable_0sg-ypz1pOpBlouvkg-XqA_kB6WHKzv"; // khoá công khai của app Hoa Vinh City
+const HV_EDIT_MO = new Set((Deno.env.get("HV_EDIT_MO") ||
+  "8e13f2c3-23bf-41a1-bb4b-2a77fbe9e406,304e6d1f-0534-4613-9a90-a4e9ffe8508b") // Trợ lý Di, CTV Em Di
+  .split(",").map((x) => x.trim()).filter(Boolean));
 
 class HttpError extends Error {
   constructor(public status: number, msg: string) { super(msg); }
@@ -71,9 +80,42 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-    const { data: u, error: ue } = await admin.auth.getUser(jwt);
-    if (ue || !u?.user) throw new HttpError(401, "Phiên đăng nhập đã hết, bạn đăng nhập lại nha.");
-    let { data: me } = await admin.from("profiles").select("*").eq("id", u.user.id).maybeSingle();
+    const hvTok = (req.headers.get("x-hv-token") || "").trim();
+    let me: any = null;
+    let u: any = null;
+    if (hvTok) {
+      const r = await fetch(HV_URL + "/auth/v1/user", { headers: { apikey: HV_KEY, Authorization: "Bearer " + hvTok } });
+      const hv = r.ok ? await r.json().catch(() => null) : null;
+      if (!hv?.id) throw new HttpError(401, "Phiên Hoa Vinh City đã hết, bạn mở lại app Hoa Vinh City nha.");
+      if (!HV_EDIT_MO.has(String(hv.id))) throw new HttpError(403, "Edit video đang khoá, chưa được mở cho tài khoản này.");
+      const email = String(hv.email || "").toLowerCase();
+      if (!email) throw new HttpError(403, "Tài khoản Hoa Vinh City chưa có Gmail.");
+      ({ data: me } = await admin.from("profiles").select("*").eq("email", email).maybeSingle());
+      if (!me) {
+        // Lần đầu vào từ Hoa Vinh City: tạo sẵn tài khoản Edit video (đã duyệt) theo Gmail Hoa Vinh City.
+        let id: string | null = null;
+        const c = await admin.auth.admin.createUser({ email, email_confirm: true });
+        if (c.data?.user) id = c.data.user.id;
+        else {
+          for (let page = 1; page <= 20 && !id; page++) {
+            const l = await admin.auth.admin.listUsers({ page, perPage: 200 });
+            const f = l.data?.users?.find((x) => (x.email || "").toLowerCase() === email);
+            if (f) id = f.id;
+            if (!l.data?.users?.length || l.data.users.length < 200) break;
+          }
+        }
+        if (!id) throw new HttpError(500, "Không tạo được tài khoản Edit video.");
+        const name = String(hv.user_metadata?.ho_ten || hv.user_metadata?.name || hv.user_metadata?.display_name || "").trim().slice(0, 60) || null;
+        const ins = await admin.from("profiles").upsert({ id, email, role: "user", active: true, approved: true, display_name: name })
+          .select("*").single();
+        if (ins.error) throw new HttpError(500, ins.error.message);
+        me = ins.data;
+      }
+      if (!me.approved) { await admin.from("profiles").update({ approved: true }).eq("id", me.id); me.approved = true; }
+    } else {
+    ({ data: u } = await admin.auth.getUser(jwt).then((r) => (r.error ? { data: null } : r)));
+    if (!u?.user) throw new HttpError(401, "Phiên đăng nhập đã hết, bạn đăng nhập lại nha.");
+    ({ data: me } = await admin.from("profiles").select("*").eq("id", u.user.id).maybeSingle());
     if (!me) {
       // Anh em tự đăng ký bằng Gmail: lần đầu vào thì tạo hồ sơ "Người dùng".
       const email = (u.user.email || "").toLowerCase();
@@ -84,18 +126,20 @@ Deno.serve(async (req) => {
       if (ins.error) throw new HttpError(500, ins.error.message);
       me = ins.data;
     }
+    }
     if (!me.approved) throw new HttpError(403, "Đăng ký thành công! Tài khoản đang chờ Admin duyệt, bạn quay lại đăng nhập sau nha.");
     if (!me.active) throw new HttpError(403, "Tài khoản đã bị khoá. Liên hệ Admin nha.");
     const isAdmin = me.role === "admin";
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
-    const sid = sessionId(jwt);
-    const otherDevice = !!me.session_id && me.session_id !== sid;
+    // Vào từ Hoa Vinh City: app Hoa Vinh City đã giữ luật 1 tài khoản 1 thiết bị, ở đây không xét phiên riêng nữa.
+    const sid = hvTok ? "hv" : sessionId(jwt);
+    const otherDevice = !hvTok && !!me.session_id && me.session_id !== sid;
     // Cùng trình duyệt (mã máy lưu sẵn trên trình duyệt) thì không tính là thiết bị khác.
     const dkey = String(body.device_key || "").slice(0, 64);
     const sameBrowser = otherDevice && !!dkey && me.device_key === dkey;
     // Mỗi Gmail chỉ 1 thiết bị: chỉ máy đã "nhận" phiên mới được dùng web.
-    if (!["me", "claim", "logout"].includes(action) && (!sid || me.session_id !== sid)) {
+    if (!hvTok && !["me", "claim", "logout"].includes(action) && (!sid || me.session_id !== sid)) {
       throw new HttpError(409, "Phiên đăng nhập trên máy này không còn hiệu lực (Admin đã reset hoặc tài khoản đang dùng ở thiết bị khác).");
     }
     const needAdmin = () => { if (!isAdmin) throw new HttpError(403, "Chỉ Admin mới làm được việc này."); };
@@ -104,10 +148,11 @@ Deno.serve(async (req) => {
       case "me": {
         const { session_id: _s, device_key: _k, ...pub } = me;
         return json({ profile: pub, github_ready: !!(await setting("github_token")),
-          session_claimed: !!me.session_id, other_device: otherDevice && !sameBrowser, same_browser: sameBrowser });
+          session_claimed: hvTok ? true : !!me.session_id, hv: !!hvTok, other_device: otherDevice && !sameBrowser, same_browser: sameBrowser });
       }
 
       case "claim": {
+        if (hvTok) return json({ ok: true });
         if (!sid) throw new HttpError(400, "Phiên đăng nhập không hợp lệ.");
         if (otherDevice && !sameBrowser && !isAdmin) throw new HttpError(423, `Gmail này đang đăng nhập trên thiết bị khác (${me.device_name || "không rõ"}). Đăng xuất ở máy đó, hoặc nhờ Admin bấm "Reset đăng nhập".`);
         await admin.from("profiles").update({ session_id: sid, device_key: dkey || null,
@@ -117,6 +162,7 @@ Deno.serve(async (req) => {
       }
 
       case "logout": {
+        if (hvTok) return json({ ok: true });
         if (sid && me.session_id === sid) {
           await admin.from("profiles").update({ session_id: null, device_name: null }).eq("id", me.id);
         }
