@@ -59,6 +59,8 @@ DEFAULTS = {
               "mode": "full", "placement": "smart", "min_gap": 0.6, "form_gap": 0.35, "max": 12,
               "skip_start": 0.3, "card": {"y": 790, "height": 810, "bg_blur": 10, "bg_dim": 0.04}},
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
+    # Chữ tên thương hiệu mờ ngang ngực (kiểu "Từ khoá đỏ")
+    "watermark": {"enabled": False, "text": "", "y": 1460, "size": 46, "opacity": 0.75, "color": "#E8232B"},
     "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
     "ending": {"fade": 0.3},
     # Phần thêm (extras.py), bật trong skill.json
@@ -1450,7 +1452,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack:
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") != "tu_khoa":
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1484,7 +1486,12 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                 or tit.get("hook_fallback", ""))
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
-    if tit.get("enabled") and hook_stack:
+    if tit.get("enabled") and tit.get("style") == "tu_khoa":
+        # Kiểu "Từ khoá đỏ": TÊN ĐƯỜNG - QUẬN / thông số / 7.X TỶ (tukhoa.py)
+        import tukhoa
+        title_end = tukhoa.title_events(ev, highlights, cfg, W, duration, form_t, info, ass_color, ass_time,
+                                        ass_escape, _text_w)
+    elif tit.get("enabled") and hook_stack:
         # Kiểu video mẫu Vườn Lài: 3 dòng hiện lần lượt theo lời nói trong vài giây đầu
         title_end = min(float(tit.get("duration", 5.5)), duration - 0.5)
         if form_t is not None:
@@ -1542,7 +1549,15 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     # Phụ đề từng cụm, từ đang nói đổi màu (tắt từ lúc form cuối hiện)
     if form_t is not None:
         words = [w for w in words if w["s"] < form_t - 0.05]
-    if sub.get("enabled") and words:
+    if cfg.get("watermark", {}).get("enabled"):
+        import tukhoa
+        tukhoa.watermark_events(ev, cfg, W, duration, ass_color, ass_time, ass_escape)
+    if sub.get("enabled") and words and sub.get("style") == "tu_khoa":
+        # Chữ 2 tầng: chữ nhỏ có chân dẫn ý + TỪ KHOÁ to nghiêng gạch chân (tukhoa.py)
+        import tukhoa
+        tukhoa.sub_events(ev, words, cfg, W, title_end, form_t, busy, fact_names(cfg.get("_facts") or {}),
+                          ass_color, ass_time, ass_escape, apply_replace, _text_w)
+    elif sub.get("enabled") and words:
         n = max(1, int(sub.get("words_per_line", 4)))
         groups, cur = [], []
         for w in words:

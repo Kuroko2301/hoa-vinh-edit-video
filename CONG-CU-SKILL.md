@@ -9,16 +9,18 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 | Cắt lặng, từ đệm | `cut` | `max_gap` (giây lặng tối đa), `fillers` (à, ừ, ờ…), `retakes` (cắt chỗ nói vấp nói lại), `stretch` + `max_syllable` (cắt chữ ngân dài dính "ờ…") |
 | Sửa giọng nói sai thông số | `voice_fix` | `kinds`: price, floors, rooms, width, length, area; `cover`: che miệng bằng B-roll |
 | Màu | `grade` | `preset`: `mat_sang` (EVA), `trong_treo`, `natural`, `sang_trong`, `dien_anh`; hoặc `filter` ffmpeg riêng |
-| Tiêu đề mở đầu | `title` | `style`: `sieu_ngan` (📍 đường • quận / câu to vàng / kích thước • tầng • giá), `hook_stack` (Vườn Lài), mặc định 3 dòng; `hook_mode`: `auto` (máy ghép câu hỏi tò mò), `strong` (điểm mạnh tin đăng); `until_form`, `exact_price`, `sizes`, `y`, `fonts` |
+| Tiêu đề mở đầu | `title` | `style`: `tu_khoa` (TÊN ĐƯỜNG - QUẬN đỏ gạch chân / thông số chữ tròn trắng / 7.X TỶ đỏ), `sieu_ngan` (📍 đường • quận / câu to vàng / kích thước • tầng • giá), `hook_stack` (Vườn Lài), mặc định 3 dòng; `hook_mode`: `auto` (máy ghép câu hỏi tò mò), `strong` (điểm mạnh tin đăng); `until_form`, `exact_price`, `sizes`, `y`, `fonts` |
 | Chữ nhấn | `emphasis` | `style`: `board` (nhãn nhỏ + chữ to Anton, kiểu Claude edit), `sticker` (Vườn Lài), mặc định (chữ vàng pop) |
 | Thẻ motion | `mograph` | `kinds`: `mg_route` (cách mặt tiền / hẻm N m), `mg_dims` (lô đất ngang x dài, nở hậu, m²), `mg_floors` (ngôi nhà từng tầng), `mg_price` (CHỦ CHÀO giá); `y`, `accent`, `bg` |
-| Phụ đề | `subtitles` | `font`, `size`, `y`, `words_per_line`, `highlight` (màu chữ đang nói), `uppercase` |
+| Phụ đề | `subtitles` | `style`: `tu_khoa` (chữ 2 tầng: chữ nhỏ có chân + TỪ KHOÁ to nghiêng gạch chân, đỏ cho số/giá/điểm mạnh, trắng cho phần khác; `keywords` thêm từ khoá riêng, `y`, `y_title`, `size`, `lead_size`); mặc định: `font`, `size`, `y`, `words_per_line`, `highlight` (màu chữ đang nói), `uppercase` |
 | Cảnh trám (B-roll) | `broll` | `mode`: `full` (toàn khung) / `card` (thẻ ngang, nền mờ); `placement`: `smart`; `match` (máy nhìn hình, chèn đúng lúc người nói nhắc tới cảnh đó), `min`, `max`, `length`, `start` |
 | Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay) |
 | Khung giá / thẻ thông số / bản đồ | `price_box`, `spec_card`, `map` | bật `enabled` |
 | Logo | `logo` | `file`, `width`, `y`, `opacity` |
+| Chữ thương hiệu mờ | `watermark` | `text`, `y`, `size`, `opacity`, `color` |
 | Form cuối | `form` | `frame` (ảnh khung), `trigger` (câu bắt đầu form), `loai`, `rooms_short`, `animate` |
 | Âm thanh hiệu ứng | `sfx` | gắn tệp cho từng lúc: `title`, `emphasis`, `mg`, `broll`, `price`, `spec`, `map`, `form` |
 | Nhạc nền | `audio` | `music`, `music_db`, `denoise`, `loudnorm` |
 
 Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
+Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
