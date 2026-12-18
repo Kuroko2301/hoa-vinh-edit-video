@@ -57,9 +57,11 @@ def ocr_image(path, log=None):
         im = Image.open(path)
         im.load()
         src = path
-        if im.width < 1000:  # ảnh nhỏ: phóng to cho OCR đọc rõ
+        if im.width < 2000:
+            # ảnh chụp màn hình điện thoại (~1300px): phóng to 2 lần + xám thì Tesseract đọc đủ dấu dòng chữ xanh
+            # ("Pham Quy Thich" -> "Phạm Quý Thích") và đúng số (5.9 -> 3.9)
             src = path + ".ocr.png"
-            im.convert("RGB").resize((im.width * 2, im.height * 2)).save(src)
+            im.convert("L").resize((im.width * 2, im.height * 2), Image.LANCZOS).save(src)
         elif path.lower().endswith((".heic", ".heif", ".webp")):
             src = path + ".ocr.png"
             im.convert("RGB").save(src)
