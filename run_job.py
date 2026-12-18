@@ -122,6 +122,22 @@ def download_local(url, dest, log):
     return files, None, None, pipeline.split_info_files(files, log)
 
 
+def make_preview(src, dest):
+    """Bản xem trước nhẹ (720p, 30 hình/giây, ~10 lần nhẹ hơn) để trang web mở video nhanh trên điện thoại.
+    Nút Tải video vẫn tải bản gốc nét. Lỗi ở đây không làm hỏng video thành phẩm."""
+    import subprocess
+    try:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-vf", "scale=720:-2,fps=30",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", dest],
+                       check=True, timeout=600)
+        log(f"Bản xem nhanh: {os.path.getsize(dest) / 1e6:.1f} MB (bản gốc {os.path.getsize(src) / 1e6:.1f} MB)")
+    except Exception as e:  # noqa: BLE001
+        log(f"Không tạo được bản xem nhanh ({e}), trang web sẽ mở bản gốc")
+        if os.path.exists(dest):
+            os.remove(dest)
+
+
 def main():
     stage = sys.argv[1]
     os.makedirs(WORK, exist_ok=True)
@@ -148,7 +164,9 @@ def main():
                     log(f"Xuất video {p:.0f}%")
             out = pipeline.stage_render(WORK, log, pct)
             job = os.environ.get("JOB_ID", "video")
-            shutil.move(out, os.path.join(WORK, f"{job}.mp4"))
+            final = os.path.join(WORK, f"{job}.mp4")
+            shutil.move(out, final)
+            make_preview(final, os.path.join(WORK, f"{job}-xem.mp4"))
         else:
             raise SystemExit("stage không hợp lệ")
     except Exception as e:  # noqa

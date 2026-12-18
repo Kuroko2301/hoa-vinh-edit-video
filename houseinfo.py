@@ -14,6 +14,66 @@ NUM = r"(\d+(?:[.,]\d+)?)"
 DISTRICTS = ["Tân Phú", "Tân Bình", "Bình Tân", "Bình Thạnh", "Gò Vấp", "Phú Nhuận", "Thủ Đức",
              "Bình Chánh", "Hóc Môn", "Củ Chi", "Nhà Bè", "Cần Giờ"]
 
+def strip_accents(s):
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.replace("đ", "d").replace("Đ", "D")
+
+
+# Tên phường có chữ của TP.HCM (cả tên cũ trước 7/2025 lẫn tên phường mới sau sáp nhập), viết đúng dấu.
+# Dùng để sửa dấu OCR đọc thiếu ("Tây Thanh" -> "Tây Thạnh") và cắt đúng chỗ tên phường dừng
+# ("P.Tây Thạnh Tân Phú" không được thành phường "Tây Thanh Tân").
+WARDS = """
+Tân Sơn Nhì, Tây Thạnh, Sơn Kỳ, Tân Quý, Tân Thành, Phú Thọ Hòa, Phú Thạnh, Phú Trung, Hòa Thạnh, Hiệp Tân,
+Tân Thới Hòa, An Lạc, An Lạc A, Bình Hưng Hòa, Bình Hưng Hòa A, Bình Hưng Hòa B, Bình Trị Đông, Bình Trị Đông A,
+Bình Trị Đông B, Tân Tạo, Tân Tạo A, Linh Xuân, Bình Chiểu, Linh Trung, Tam Bình, Tam Phú, Hiệp Bình Phước,
+Hiệp Bình Chánh, Linh Chiểu, Linh Tây, Linh Đông, Bình Thọ, Trường Thọ, Long Bình, Long Thạnh Mỹ, Hiệp Phú,
+Tăng Nhơn Phú A, Tăng Nhơn Phú B, Phước Long A, Phước Long B, Phước Bình, Long Trường, Long Phước, Trường Thạnh,
+Phú Hữu, Thảo Điền, An Phú, An Khánh, Bình Trưng Đông, Bình Trưng Tây, Cát Lái, Thạnh Mỹ Lợi, An Lợi Đông, Thủ Thiêm,
+Tân Thuận Đông, Tân Thuận Tây, Tân Kiểng, Tân Hưng, Bình Thuận, Tân Quy, Phú Thuận, Tân Phong, Phú Mỹ,
+Thạnh Xuân, Thạnh Lộc, Hiệp Thành, Thới An, Tân Chánh Hiệp, An Phú Đông, Tân Thới Hiệp, Trung Mỹ Tây,
+Tân Hưng Thuận, Đông Hưng Thuận, Tân Thới Nhất, Tân Định, Đa Kao, Bến Nghé, Bến Thành, Nguyễn Thái Bình,
+Phạm Ngũ Lão, Cầu Ông Lãnh, Cô Giang, Nguyễn Cư Trinh, Cầu Kho, Bình An, Bình Khánh,
+Tân Sơn Nhất, Tân Bình, Bảy Hiền, Tân Hòa, Tân Sơn, Tân Phú, Bình Tân, Gò Vấp, Hạnh Thông, An Nhơn, An Hội Đông,
+An Hội Tây, Thông Tây Hội, Phú Nhuận, Đức Nhuận, Cầu Kiệu, Gia Định, Bình Thạnh, Bình Lợi Trung, Thạnh Mỹ Tây,
+Bình Quới, Sài Gòn, Bàn Cờ, Xuân Hòa, Nhiêu Lộc, Chợ Lớn, Chợ Quán, An Đông, Bình Tây, Bình Tiên, Bình Phú,
+Phú Lâm, Tân Thuận, Tân Mỹ, Chánh Hưng, Phú Định, Bình Đông, Diên Hồng, Vườn Lài, Hòa Hưng, Minh Phụng, Bình Thới,
+Hòa Bình, Phú Thọ, Hiệp Bình, Thủ Đức, Tăng Nhơn Phú, Bình Trưng, Phước Long, Tân Tạo, Bình Hưng Hòa, An Lạc
+"""
+_WARD_KEYS = {}
+for _w in (x.strip() for x in WARDS.replace("\n", " ").split(",")):
+    if _w:
+        _WARD_KEYS.setdefault(strip_accents(_w).lower(), set()).add(_w)
+
+
+def canon_ward(tokens):
+    """Tên phường đúng dấu ở đầu dãy chữ: trả (tên, số chữ dùng) hoặc (None, 0).
+    Lấy tên dài nhất khớp (bỏ dấu); tên bỏ dấu trùng 2 phường khác dấu (Tân Thành / Tân Thạnh) thì giữ chữ OCR."""
+    for n in range(min(4, len(tokens)), 0, -1):
+        got = " ".join(t.strip(".,;:()") for t in tokens[:n])
+        names = _WARD_KEYS.get(strip_accents(got).lower())
+        if names:
+            name = next(iter(names)) if len(names) == 1 else got
+            # OCR đã đọc đủ dấu (chỉ khác kiểu bỏ dấu "Hoà"/"Hòa"): giữ cách viết trong tin đăng
+            return (got if _accents(got) >= _accents(name) else name), n
+    return None, 0
+
+
+def fix_ward(w, district=None):
+    """Sửa tên phường OCR: đúng dấu theo danh sách, bỏ chữ đầu tên quận dính vào cuối ("Tây Thanh Tân")."""
+    if not w or w.isdigit():
+        return w
+    toks = w.split()
+    name, n = canon_ward(toks)
+    if name:
+        return name
+    if district and len(toks) > 1:
+        dk = strip_accents(district).lower().split()
+        while len(toks) > 1 and strip_accents(toks[-1]).lower() in dk[:1]:
+            toks = toks[:-1]
+    return " ".join(toks)
+
+
 # (mẫu tìm, dòng tiêu đề giữa, nhãn loại nhà trong form). Ưu tiên từ trên xuống.
 STRONG = [
     # "Vài bước chân ra mặt tiền", "sát mặt tiền", "cách mặt tiền 30m": nhà trong hẻm, KHÔNG phải nhà mặt tiền
@@ -33,12 +93,6 @@ EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), 
           (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô"),
           (r"sổ hồng riêng|shr\b", "Sổ hồng riêng"), (r"bê tông cốt thép|\bbtct\b", "BTCT"),
           (r"(\d)\s*wc\b", "{0}WC")]
-
-
-def strip_accents(s):
-    s = unicodedata.normalize("NFD", s)
-    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
-    return s.replace("đ", "d").replace("Đ", "D")
 
 
 def _f(x):
@@ -208,6 +262,14 @@ def _landmark(text):
                     break
             else:
                 break
+        # tên phường / khu đi sau ("công viên Tây Thanh"): OCR hay đọc thiếu dấu hoặc chữ sau viết thường
+        # làm cụm bị cắt cụt ("CÔNG VIÊN TAY") -> ghép đủ và sửa dấu theo danh sách phường
+        toks = m.group(2).split()
+        for k in range(len(words) - 1, max(-1, len(words) - 3), -1):
+            name, n = canon_ward(words[k:] + toks[len(words):len(words) + 2])
+            if name and n >= max(2, len(words) - k):
+                words = words[:k] + name.split()
+                break
         # cần ít nhất 1 tên riêng viết hoa (AEON, Vincom...) chứ không phải "gần chợ" chung chung
         if not words or not any(x[:1].isupper() for x in words) or len(" ".join(words)) < 3:
             continue
@@ -335,7 +397,7 @@ def parse_facts(text):
                     cands.append(" ".join(ws[:n - len(di.split())]))
                     break
         wd = _best_spelling(cands)
-    wd = wd or _ward(text, di)
+    wd = fix_ward(wd or _ward(text, di), di)
     if wd:
         F["ward"] = wd
     if codes:
@@ -366,7 +428,11 @@ def parse_facts(text):
     lm = _landmark(text)
     if lm:
         F["landmark"] = lm
-        if F.get("ward") and F["ward"].upper() in lm:
+        # phường đọc nhầm từ cụm tiện ích ("Kế bên AEON Tân Phú") thì bỏ; tên phường có thật
+        # ("đối diện công viên Tây Thạnh, P.Tây Thạnh") thì giữ
+        if F.get("ward") and F["ward"].upper() in lm and \
+                (canon_ward(F["ward"].split())[1] != len(F["ward"].split()) or
+                 strip_accents(F["ward"]).lower() == strip_accents(F.get("district") or "").lower()):
             del F["ward"]
     return F
 

@@ -106,6 +106,8 @@ jobs:
           gh release view videos >/dev/null 2>&1 || \
             gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
           gh release upload videos "work/${JOB_ID}.mp4" --clobber
+          # bản xem nhanh cho điện thoại (không có cũng không sao, web tự mở bản gốc)
+          if [ -f "work/${JOB_ID}-xem.mp4" ]; then gh release upload videos "work/${JOB_ID}-xem.mp4" --clobber || true; fi
           # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
           cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/videos" \
