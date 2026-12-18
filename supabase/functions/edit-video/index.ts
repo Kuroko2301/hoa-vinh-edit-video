@@ -326,6 +326,17 @@ Deno.serve(async (req) => {
           nguon: "edit_video:" + job.id, trang_thai: "da_hen", hen_gio: henIso, nguoi_duyet_id: me.id }).select("id").single();
         if (be || !bai) throw new HttpError(500, "Không tạo được bài đăng: " + (be?.message || ""));
         await admin.from("media").insert({ bai_dang_id: bai.id, loai: "video", thu_tu: 0, noi_luu: "url", duong_dan: job.video_url });
+        // ảnh bìa: "tu_dong" = ảnh máy edit xuất sẵn (<job>-bia.jpg); hoặc ảnh anh em tải lên kho dang-bai
+        let bia = "";
+        if (body.bia === "tu_dong") {
+          const u = String(job.video_url).replace(/\.mp4$/i, "-bia.jpg");
+          const h = await fetch(u, { method: "HEAD" }).catch(() => null);
+          if (h?.ok) bia = u;
+        } else if (typeof body.bia === "string" && body.bia.startsWith(me.id + "/ev-bia-")) bia = body.bia;
+        if (bia) await admin.from("media").insert({ bai_dang_id: bai.id, loai: "bia", thu_tu: 1, noi_luu: bia.startsWith("https://") ? "url" : "storage", duong_dan: bia });
+        const vt = body.vi_tri && /^\d{5,25}$/.test(String(body.vi_tri.id || "")) ? body.vi_tri : null;
+        if (vt) await admin.from("media").insert({ bai_dang_id: bai.id, loai: "vi_tri", thu_tu: 2, noi_luu: "meta",
+          duong_dan: String(vt.id) + "|" + String(vt.name || "").slice(0, 120) });
         await admin.from("dang_len_kenh").insert(ok.map((k: any) => ({ bai_dang_id: bai.id, kenh_id: k.id, hen_gio: henIso, trang_thai: "cho" })));
         if (typeof body.gio_dang === "string" && /^\d{2}:\d{2}$/.test(body.gio_dang)) {
           await admin.from("ev_cai_dat").upsert({ key: "gio_dang:" + me.id, value: body.gio_dang, updated_at: new Date().toISOString() });
@@ -358,6 +369,37 @@ Deno.serve(async (req) => {
         await admin.from("dang_len_kenh").update({ trang_thai: "huy" }).eq("bai_dang_id", b.id).in("trang_thai", ["cho", "loi"]);
         await admin.from("bai_dang").update({ trang_thai: "huy" }).eq("id", b.id);
         return json({ ok: true });
+      }
+
+      case "bia_tai_len": {
+        // chỗ tải ảnh bìa riêng (ảnh từ điện thoại) vào kho dang-bai của robot đăng bài
+        const path = `${me.id}/ev-bia-${Date.now()}.jpg`;
+        const up = await admin.storage.from("dang-bai").createSignedUploadUrl(path);
+        if (up.error || !up.data) throw new HttpError(500, "Không tạo được chỗ tải ảnh bìa: " + (up.error?.message || ""));
+        return json({ path, token: up.data.token });
+      }
+
+      case "tim_vi_tri": {
+        // tìm địa điểm (Trang địa điểm của Facebook) bằng chìa của chính kênh Facebook / Instagram người dùng
+        const q = String(body.q || "").trim().slice(0, 80);
+        if (!q) throw new HttpError(400, "Gõ tên địa điểm cần tìm nha.");
+        const { data: ks } = await admin.from("kenh_mxh").select("id,nen_tang").eq("chu_so_huu_id", me.id)
+          .in("nen_tang", ["facebook_page", "instagram"]).eq("trang_thai", "hoat_dong");
+        let loi = "Bạn cần kết nối Facebook hoặc Instagram trong app Hoa Vinh City trước nha.";
+        for (const k of ks || []) {
+          const { data: ck } = await admin.from("mxh_chia_khoa").select("access_token").eq("kenh_id", k.id).maybeSingle();
+          if (!ck?.access_token) continue;
+          const r = await fetch("https://graph.facebook.com/v21.0/pages/search?" + new URLSearchParams({
+            q, fields: "id,name,location{city,street,country}", limit: "15", access_token: ck.access_token }));
+          const j = await r.json().catch(() => ({}));
+          if (Array.isArray(j.data)) {
+            const ds = j.data.filter((x: any) => x.location).map((x: any) => ({ id: x.id, name: x.name,
+              dia_chi: [x.location?.street, x.location?.city, x.location?.country].filter(Boolean).join(", ") }));
+            return json({ ket_qua: ds });
+          }
+          loi = "Meta chưa cho tìm địa điểm: " + (j.error?.message || r.status);
+        }
+        throw new HttpError(400, loi);
       }
 
       default:

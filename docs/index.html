@@ -130,6 +130,18 @@
   .mxh .kenh small{display:block;color:var(--muted);font-size:12px}
   .mxh .kenh i{font-style:normal;font-size:18px}
   .mxh textarea{width:100%;margin-top:10px;min-height:84px;background:#0B1F1A;color:var(--text);border:1.5px solid #2B4A42;border-radius:12px;padding:10px;font-size:16px;font-family:inherit}
+  .mxh .bia{display:flex;gap:12px;align-items:center;margin-top:10px;background:#0B1F1A;border:1.5px solid #2B4A42;border-radius:12px;padding:10px}
+  .mxh .bia img{width:64px;height:114px;object-fit:cover;border-radius:8px;background:#000;flex:none}
+  .mxh .bia small,.mxh .vt small{display:block;color:var(--muted);font-size:12.5px;margin:3px 0 6px}
+  .mxh .bia label,.mxh .bia button,.mxh .vt .nho{background:#15493C;border:1px solid #2E8C74;color:#DFF7EE;border-radius:10px;padding:6px 10px;font-size:13.5px;cursor:pointer;display:inline-block;margin:2px 4px 2px 0}
+  .mxh .vt{margin-top:10px;background:#0B1F1A;border:1.5px solid #2B4A42;border-radius:12px;padding:10px}
+  .mxh .vt .chon{display:flex;flex-wrap:wrap;gap:6px}
+  .mxh .vt .chon button{background:#0F2A24;border:1px solid #2B4A42;color:var(--text);border-radius:999px;padding:6px 12px;font-size:13.5px;cursor:pointer}
+  .mxh .vt .chon button.on{background:#15493C;border-color:#5BD3AE;color:#fff}
+  .mxh .vt .tim{display:flex;gap:6px;margin-top:8px}
+  .mxh .vt .tim input{flex:1;background:#0F2A24;color:#fff;border:1px solid #2B4A42;border-radius:10px;padding:8px;font-size:16px;min-width:0}
+  .mxh .vt .kq button{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #2B4A42;color:var(--text);padding:8px 4px;font-size:14px;cursor:pointer}
+  .mxh .vt .kq small{margin:0}
   .mxh .ngay{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px;color:#BFF0DF}
   .mxh .ngay input{width:20px;height:20px}
   .mxh .btn.dang{background:#0F6B5A;color:#fff;border:0}
@@ -710,6 +722,13 @@ function henLuc(gio){ // lần tới của giờ mặc định (hôm nay, đã q
   return d;
 }
 const fmtHen = d => d.toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'});
+function nenAnh(f){ // thu ảnh về tối đa 1080x1920, JPEG, cho nhẹ khi gửi mạng xã hội
+  return new Promise((res, rej)=>{ const im = new Image(); im.onload = ()=>{
+    const k = Math.min(1, 1080/im.width, 1920/im.height); const c = document.createElement('canvas');
+    c.width = Math.round(im.width*k); c.height = Math.round(im.height*k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    c.toBlob(b=> b ? res(b) : rej(new Error('Không đọc được ảnh')), 'image/jpeg', 0.9); URL.revokeObjectURL(im.src); };
+    im.onerror = ()=> rej(new Error('Không đọc được ảnh')); im.src = URL.createObjectURL(f); });
+}
 async function veMxh(job){
   const box = $('#mxh'); if(!box) return;
   let r; try{ r = await api('mxh_kenh'); }catch(e){ box.innerHTML = '<p class="hen">Chưa tải được kênh: '+esc(e.message)+'</p>'; return; }
@@ -727,11 +746,61 @@ async function veMxh(job){
     <label class="gio">🕐 Đặt thời gian đăng mặc định <input type="time" id="gioDang" value="${esc(gio)}"></label>
     <div class="kenh" id="mxhKenh">${nut}</div>
     ${thieu?'<p class="hen">Kênh nào chưa kết nối thì vào app Hoa Vinh City, mục <b>Kết nối mạng xã hội</b> để nối nha.</p>':''}
+    <div class="bia"><img id="biaAnh" alt=""><div style="flex:1;min-width:0"><b>🖼 Ảnh bìa</b><small id="biaGhi">Ảnh tự động lấy từ đầu video (có tiêu đề và giá)</small>
+      <label>📷 Chọn ảnh khác<input type="file" accept="image/*" id="biaFile" hidden></label><button id="biaTuDong" hidden>Dùng ảnh tự động</button></div></div>
+    <div class="vt"><b>📍 Vị trí</b><small>Gắn vào Instagram (Facebook, Threads, YouTube chưa cho gắn vị trí khi đăng tự động)</small>
+      <div class="chon" id="vtChon"></div>
+      <div class="tim"><input id="vtQ" placeholder="Tìm địa điểm, vd: Quận 3, Hồ Chí Minh"><button class="nho" id="vtTim">Tìm</button></div>
+      <div class="kq" id="vtKq"></div></div>
     <textarea id="mxhNd" placeholder="Nội dung bài đăng. Dòng đầu tiên sẽ làm tiêu đề YouTube.">${esc(LS.get('mxh_nd_'+job.id,''))}</textarea>
     <label class="ngay"><input type="checkbox" id="mxhNgay"> Đăng ngay, không chờ giờ</label>
     <button class="btn full dang" id="mxhDang">📤 Đăng lên đa nền tảng</button>
     <p class="hen" id="mxhHen"></p>
     <div class="ds" id="mxhDs"></div>`;
+  // ----- ảnh bìa -----
+  let bia = 'tu_dong';
+  const biaTuDong = String(job.video_url || LS.get('video_url_'+job.id,'') || '').replace(/\.mp4(\?.*)?$/i, '-bia.jpg');
+  const img = $('#biaAnh');
+  const veBiaTuDong = ()=>{ bia = 'tu_dong'; $('#biaTuDong').hidden = true; $('#biaGhi').textContent = 'Ảnh tự động lấy từ đầu video (có tiêu đề và giá)'; img.src = biaTuDong; };
+  img.onerror = ()=>{ if(bia==='tu_dong'){ bia = null; img.removeAttribute('src'); $('#biaGhi').textContent = 'Video này chưa có ảnh bìa tự động, bạn chọn ảnh từ điện thoại nha (không chọn thì mạng xã hội tự lấy khung đầu).'; } };
+  if(biaTuDong.endsWith('-bia.jpg')) veBiaTuDong(); else img.onerror();
+  $('#biaTuDong').onclick = veBiaTuDong;
+  $('#biaFile').onchange = async e=>{
+    const f = e.target.files && e.target.files[0]; e.target.value = ''; if(!f) return;
+    $('#biaGhi').textContent = 'Đang tải ảnh bìa lên…';
+    try{
+      const blob = await nenAnh(f);
+      const t = await api('bia_tai_len');
+      const up = await sb.storage.from('dang-bai').uploadToSignedUrl(t.path, t.token, blob, {contentType:'image/jpeg'});
+      if(up.error) throw up.error;
+      bia = {path: t.path}; img.src = URL.createObjectURL(blob);
+      $('#biaGhi').textContent = 'Ảnh bìa bạn chọn'; $('#biaTuDong').hidden = !biaTuDong.endsWith('-bia.jpg');
+    }catch(err){ if(!(err instanceof AuthErr)) toast('Chưa tải được ảnh bìa: '+err.message); $('#biaGhi').textContent = 'Chưa tải được ảnh, bạn thử lại nha.'; }
+  };
+  // ----- vị trí -----
+  let viTri = LS.get('vi_tri_chon', null);
+  const veViTri = ()=>{
+    const ds = LS.get('vi_tri_ds', []);
+    $('#vtChon').innerHTML = `<button data-vt="" class="${viTri?'':'on'}">Không gắn</button>` +
+      ds.map(v=>`<button data-vt="${esc(v.id)}" class="${viTri&&viTri.id===v.id?'on':''}">📍 ${esc(v.name)}</button>`).join('');
+    $('#vtChon').querySelectorAll('[data-vt]').forEach(b=> b.onclick = ()=>{
+      viTri = b.dataset.vt ? ds.find(v=>v.id===b.dataset.vt) : null; LS.set('vi_tri_chon', viTri); veViTri(); });
+  };
+  veViTri();
+  const timVT = async ()=>{
+    const q = $('#vtQ').value.trim(); if(!q) return;
+    $('#vtKq').innerHTML = '<small>Đang tìm…</small>';
+    try{
+      const r = await api('tim_vi_tri', {q});
+      const kq = r.ket_qua || [];
+      $('#vtKq').innerHTML = kq.length ? kq.map((v,i)=>`<button data-i="${i}"><b>${esc(v.name)}</b><small>${esc(v.dia_chi||'')}</small></button>`).join('') : '<small>Không thấy địa điểm nào, thử gõ tên khác nha.</small>';
+      $('#vtKq').querySelectorAll('[data-i]').forEach(b=> b.onclick = ()=>{
+        const v = kq[Number(b.dataset.i)]; viTri = {id: v.id, name: v.name};
+        LS.set('vi_tri_ds', [viTri, ...LS.get('vi_tri_ds', []).filter(x=>x.id!==v.id)].slice(0, 8)); LS.set('vi_tri_chon', viTri);
+        $('#vtKq').innerHTML = ''; $('#vtQ').value = ''; veViTri(); });
+    }catch(err){ $('#vtKq').innerHTML = '<small>'+esc(err.message)+'</small>'; }
+  };
+  $('#vtTim').onclick = timVT; $('#vtQ').onkeydown = e=>{ if(e.key==='Enter') timVT(); };
   const capNhatHen = ()=>{ const ngay = $('#mxhNgay').checked;
     $('#mxhHen').textContent = ngay ? 'App sẽ đăng ngay khi bạn bấm nút.' : 'App sẽ tự đăng lúc ' + fmtHen(henLuc($('#gioDang').value)) + ' theo giờ đã đặt.'; };
   capNhatHen();
@@ -749,7 +818,8 @@ async function veMxh(job){
     const b = $('#mxhDang'); b.disabled = true; b.textContent = 'Đang gửi…';
     try{
       const kq = await api('dang_mxh', {job_id: job.id, kenh_ids: ids, noi_dung: nd, gio_dang: gioD,
-        hen_gio: ngay ? null : henLuc(gioD).toISOString()});
+        hen_gio: ngay ? null : henLuc(gioD).toISOString(),
+        bia: bia==='tu_dong' ? 'tu_dong' : (bia && bia.path) || null, vi_tri: viTri || null});
       toast(ngay ? 'Đã gửi, app đang đăng 📤' : 'Đã hẹn đăng lúc ' + fmtHen(new Date(kq.hen_gio)) + ' ✅');
       dsMxh(job);
     }catch(e){ if(!(e instanceof AuthErr)) toast(e.message); }
@@ -790,7 +860,7 @@ function showResult(job, url){
     <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
     iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
     <div class="mxh" id="mxh"><p class="hen">Đang tải các kênh mạng xã hội của bạn…</p></div>`;
-  veMxh(job);
+  veMxh({...job, video_url: url});
   const vid = $('#result video'); let full = false;
   const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
   vid.addEventListener('error', toFull);

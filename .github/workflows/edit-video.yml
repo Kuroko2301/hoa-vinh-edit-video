@@ -106,6 +106,9 @@ jobs:
           gh release view videos >/dev/null 2>&1 || \
             gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
           gh release upload videos "work/${JOB_ID}.mp4" --clobber
+          # ảnh bìa tự động cho đăng mạng xã hội (khung có tiêu đề + giá ở đầu video)
+          ffmpeg -y -loglevel error -ss 1.5 -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
+          if [ -f "work/${JOB_ID}-bia.jpg" ]; then gh release upload videos "work/${JOB_ID}-bia.jpg" --clobber || true; fi
           # bản xem nhanh cho điện thoại (không có cũng không sao, web tự mở bản gốc)
           if [ -f "work/${JOB_ID}-xem.mp4" ]; then gh release upload videos "work/${JOB_ID}-xem.mp4" --clobber || true; fi
           # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
