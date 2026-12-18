@@ -169,6 +169,7 @@
   html.nhung .bell{width:48px;height:48px;border-radius:14px}
   .addrow select{background:#17100E;border:1.5px solid var(--line);color:var(--text);border-radius:14px;padding:0 10px;font-size:16px}
   .ok{color:var(--ok);font-size:14.5px;margin-top:8px}
+  .users .reset{display:none!important}
 </style>
 </head>
 <body>
@@ -255,6 +256,8 @@ if(NHUNG) document.documentElement.classList.add('nhung');
       <summary class="admsum"><span class="num">👑</span><span><b>Quản lý người dùng</b><br><small id="admcount">…</small></span><span class="chev">▾</span></summary>
       <input id="usearch" type="text" placeholder="🔍 Tìm tên hoặc Gmail" style="margin-top:14px">
       <div class="err" id="adminerr"></div>
+      <div class="addrow"><input id="addgm" type="text" inputmode="email" placeholder="Gmail Hoa Vinh City của anh em" style="padding:12px 14px;font-size:16px"><button class="btn s" id="addbtn2" style="flex:none">＋ Mở</button></div>
+      <p class="hint" style="margin-top:6px">Mở Edit video cho anh em: nhập Gmail đăng nhập app Hoa Vinh City của người đó. Muốn khoá lại thì vào tên người đó → 🔒 Khoá.</p>
       <ul class="users" id="users" style="margin-top:6px"></ul>
     </details>
     <details id="ghbox" style="margin-top:16px">
@@ -275,9 +278,11 @@ const LS = {
   get:(k,d)=>{try{const v=localStorage.getItem('hv_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},
   set:(k,v)=>localStorage.setItem('hv_'+k,JSON.stringify(v))
 };
-const SB_URL = 'https://misvwuuyanscdyqlisnv.supabase.co';
-const SB_KEY = 'sb_publishable_2MN6Sec7Dbyyo6L7RZGIGQ__VOahnLF';
-const sb = supabase.createClient(SB_URL, SB_KEY);
+// 18/12/2026: Edit Video đã gộp vào dự án Supabase của Hoa Vinh City, đăng nhập bằng phiên app Hoa Vinh City
+const SB_URL = 'https://tvyitklexxtcbjyzjifp.supabase.co';
+const SB_KEY = 'sb_publishable_0sg-ypz1pOpBlouvkg-XqA_kB6WHKzv';
+const HV_PHIEN = 'hoavinh-phien-dang-nhap'; // chỗ app Hoa Vinh City cất phiên đăng nhập (cùng trang kuroko2301.github.io)
+const sb = supabase.createClient(SB_URL, SB_KEY, {auth:{persistSession:false, autoRefreshToken:false, detectSessionInUrl:false, storageKey:'ev-khong-dung'}});
 const BUILTIN = [{id:'sang-trong',name:'Skill mẫu – Sang trọng'},{id:'eva-review-nha',name:'EVA – Review nhà'}];
 const KEEP_DAYS = 3;
 let skills = [];
@@ -299,22 +304,24 @@ class AuthErr extends Error {}
 // ---------- Vào thẳng từ app Hoa Vinh City (18/12) ----------
 // Trong khung của app Hoa Vinh City: xin app mẹ phiên đăng nhập Hoa Vinh City, máy chủ kiểm tra lại
 // và chỉ cho tài khoản được mở vào. Không cần đăng nhập / đăng ký riêng ở đây nữa.
-let HV_MODE = false;
+let HV_MODE = true;
+function hvTokLuu(){ try{ const j = JSON.parse(localStorage.getItem(HV_PHIEN)||'null'); const s = j && (j.currentSession || j);
+  return s && s.access_token && (!s.expires_at || s.expires_at*1000 > Date.now()+30000) ? s.access_token : ''; }catch(e){ return ''; } }
 function xinHvTok(){
-  if(!NHUNG || window.parent === window) return Promise.resolve('');
+  if(!NHUNG || window.parent === window) return Promise.resolve(hvTokLuu());
   return new Promise(res=>{
-    const t = setTimeout(()=>{ removeEventListener('message', on); res(''); }, 2500);
+    const t = setTimeout(()=>{ removeEventListener('message', on); res(hvTokLuu()); }, 2500);
     function on(e){
       if(e.source !== window.parent || e.origin !== location.origin || !e.data || e.data.hv !== 'token') return;
-      clearTimeout(t); removeEventListener('message', on); res(String(e.data.token || ''));
+      clearTimeout(t); removeEventListener('message', on); res(String(e.data.token || '') || hvTokLuu());
     }
     addEventListener('message', on);
-    try{ window.parent.postMessage({hv:'xin-token'}, location.origin); }catch(e){ clearTimeout(t); res(''); }
+    try{ window.parent.postMessage({hv:'xin-token'}, location.origin); }catch(e){ clearTimeout(t); res(hvTokLuu()); }
   });
 }
 async function hvFetch(action, payload, tok){
-  const r = await fetch(SB_URL + '/functions/v1/studio', {method:'POST',
-    headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'x-hv-token':tok},
+  const r = await fetch(SB_URL + '/functions/v1/edit-video', {method:'POST',
+    headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+tok,'x-hv-token':tok},
     body: JSON.stringify({action, device_key: deviceKey(), ...payload})});
   const j = await r.json().catch(()=>({error:'Máy chủ không phản hồi ('+r.status+')'}));
   return {r, j};
@@ -326,7 +333,7 @@ function hvKhoa(msg){
 async function api(action, payload={}){
   if(HV_MODE){
     const tok = await xinHvTok();
-    if(!tok){ hvKhoa('Chưa lấy được phiên Hoa Vinh City. Bấm ↻ ở trên hoặc mở lại app nha.'); throw new AuthErr('hv'); }
+    if(!tok){ hvKhoa(NHUNG ? 'Chưa lấy được phiên Hoa Vinh City. Bấm ↻ ở trên hoặc mở lại app nha.' : 'Edit video mở từ app Hoa Vinh City nha: Trang chủ → ô 🎞️ Edit video.'); throw new AuthErr('hv'); }
     const {r, j} = await hvFetch(action, payload, tok);
     if(r.status===401 || r.status===403 && /khoá|mở/.test(j.error||'')){ hvKhoa(j.error); throw new AuthErr(j.error); }
     if(!r.ok) throw new Error(j.error || ('Lỗi '+r.status));
@@ -563,7 +570,7 @@ async function uploadSkill(s){
   const r = await api('skill_upload', {hash, size: buf.byteLength, name: s.name});
   if(!r.exists){
     $('#gohint').textContent = 'Đang tải skill “'+s.name+'” lên ('+(buf.byteLength/1048576).toFixed(1)+' MB)...';
-    const { error } = await sb.storage.from('skills').uploadToSignedUrl(r.path, r.token, new Blob([buf],{type:'application/zip'}), {contentType:'application/zip', upsert:true});
+    const { error } = await sb.storage.from('ev-skills').uploadToSignedUrl(r.path, r.token, new Blob([buf],{type:'application/zip'}), {contentType:'application/zip', upsert:true});
     if(error) throw new Error('Không tải được skill “'+s.name+'”: '+error.message);
   }
   return hash;
@@ -707,7 +714,7 @@ async function loadUsers(){
     $('#ghstate').textContent = g.github_ready ? 'đã kết nối ✓' : 'chưa có mã ⚠';
     if(!g.github_ready) $('#ghbox').open = true;
     const on = u.users.filter(x=>x.logged_in).length, wait = u.users.filter(x=>x.approved===false).length;
-    $('#admcount').innerHTML = (wait?'<b style="color:var(--gold)">⏳ '+wait+' người chờ duyệt</b> · ':'')+u.users.length+' người · '+on+' đang đăng nhập';
+    $('#admcount').innerHTML = (wait?'<b style="color:var(--gold)">⏳ '+wait+' người chờ duyệt</b> · ':'')+u.users.length+' người được mở Edit video';
     if(wait) $('#admdrop').open = true;
     u.users.sort((a,b)=>(a.approved===false?0:1)-(b.approved===false?0:1));
     const box = $('#users'); box.innerHTML = '';
@@ -730,7 +737,7 @@ async function loadUsers(){
       }
       li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
         <div class="sub gm"></div>
-        <div class="sub">${x.logged_in?'🟢 '+esc(x.device_name||'Đang đăng nhập')+(x.last_login?' · '+fmtWhen(x.last_login):''):'⚪ Chưa đăng nhập'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div></div>
+        <div class="sub">${x.last_login?'🟢 Vào gần nhất '+fmtWhen(x.last_login):'⚪ Chưa vào lần nào'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div></div>
         ${!self&&x.logged_in?'<button class="reset btn s" style="flex:none;padding:10px 12px;font-size:14px">🔄 Reset</button>':''}</div>`+
         (self?'':`<details><summary>Thêm tuỳ chọn</summary><div class="acts" style="margin-top:8px"><button class="ren">✏️ Đổi tên</button>
           <select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
@@ -744,13 +751,14 @@ async function loadUsers(){
         const sel = li.querySelector('.role'); sel.value = x.role;
         sel.onchange = ()=>act('admin_update',{id:x.id, role:sel.value}, 'Đã đổi vai trò');
         li.querySelector('.lock').onclick = ()=>act('admin_update',{id:x.id, active:!x.active}, x.active?'Đã khoá':'Đã mở khoá');
-        li.querySelector('.del').onclick = ()=>{ if(confirm('Xoá hẳn tài khoản '+x.email+'?')) act('admin_delete',{id:x.id},'Đã xoá'); };
+        li.querySelector('.del').onclick = ()=>{ if(confirm('Bỏ quyền Edit video của '+x.email+'? (Tài khoản Hoa Vinh City vẫn giữ nguyên)')) act('admin_delete',{id:x.id},'Đã bỏ quyền'); };
       }
       box.appendChild(li);
     }
     $('#usearch').dispatchEvent(new Event('input'));
   }catch(e){ $('#adminerr').textContent = e.message; }
 }
+$('#addbtn2').onclick = ()=>{ const e = $('#addgm').value.trim().toLowerCase(); if(!e) return; $('#addgm').value=''; act('admin_add',{email:e},'Đã mở Edit video cho '+e+' ✓'); };
 async function act(action, payload, msg){
   $('#adminerr').textContent='';
   try{ await api(action, payload); toast(msg); }catch(e){ $('#adminerr').textContent = e.message; }
@@ -787,21 +795,9 @@ function notify(msg){
   localStorage.removeItem('hv_token'); // bỏ mã GitHub cũ lưu trên máy (giờ cất trên máy chủ)
   await loadSkills();
   bellState();
-  // Mở trong app Hoa Vinh City: vào thẳng bằng tài khoản Hoa Vinh City (máy chủ chưa hỗ trợ thì về cách đăng nhập cũ)
-  const hvTok = await xinHvTok();
-  if(hvTok){
-    try{
-      const {r, j} = await hvFetch('me', {}, hvTok);
-      if(r.ok && j.hv){ HV_MODE = true; $('#logout').hidden = true; await enterApp(); }
-      else if(r.status===403 && /khoá|mở/.test(j.error||'')){ HV_MODE = true; hvKhoa(j.error); }
-    }catch(e){}
-  }
-  if(HV_MODE){}
-  else{
-  const { data:{ session } } = await sb.auth.getSession();
-  if(session){ if(location.hash) history.replaceState(null,'',location.pathname); await enterApp(); } else showLogin();
-  }
-  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT' && me) showLogin(); });
+  // Vào thẳng bằng tài khoản Hoa Vinh City, không còn đăng nhập / đăng ký riêng
+  $('#logout').hidden = true;
+  await enterApp();
   // kiểm tra định kỳ: máy này còn là thiết bị đang đăng nhập không
   const check = async ()=>{ if(!me || document.hidden) return;
     try{ const r = await api('me'); if(r.other_device || !r.session_claimed){ notify('Máy này đã bị đăng xuất'); await kick(); } }catch(e){} };

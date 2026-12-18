@@ -1,2 +1,5 @@
 [functions.studio]
 verify_jwt = false
+
+[functions.edit-video]
+verify_jwt = false
