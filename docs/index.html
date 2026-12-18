@@ -622,10 +622,17 @@ function stopPoll(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; }
 
 function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
-  $('#result').innerHTML = `<video src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>
+  // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
+  const prev = url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1');
+  $('#result').innerHTML = `<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
     <div class="row"><a class="btn p" href="${esc(url)}" download>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>
-    <p class="hint">Điện thoại: bấm Tải video, video sẽ nằm trong mục Tải xuống / app Tệp.</p>`;
+    <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
+    iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>`;
+  const vid = $('#result video'); let full = false;
+  const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
+  vid.addEventListener('error', toFull);
+  if(vid.error) toFull();
   $('#again').onclick = ()=>{ LS.set('job',null); LS.set('job_status',''); $('#link').value=''; LS.set('link',''); validate();
     $('#status').innerHTML='<p class="empty">Chưa có video nào. Dán link Drive, chọn skill rồi bấm <b>Edit Video Tự Động</b>.</p>';
     $('#result').innerHTML='<p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p>'; renderHist(); window.scrollTo({top:0,behavior:'smooth'}); };
