@@ -158,11 +158,28 @@
   .users li.pending{background:rgba(232,193,90,.07);border-radius:12px;padding:12px 10px}
   .users .off .em{color:var(--muted);text-decoration:line-through}
   .addrow{display:flex;gap:8px;margin-top:10px}
+  /* Chế độ nhúng trong app Hoa Vinh City (?nhung=1 hoặc mở trong khung iframe): đầu trang gọn lại */
+  html.nhung .hero{height:150px}
+  html.nhung .wrap{padding-top:10px}
+  html.nhung header{margin:0 4px 14px;gap:10px}
+  html.nhung .logo.has-img{width:48px;height:48px}
+  html.nhung header h1 .b1{font-size:20px}
+  html.nhung header h1 .b2{font-size:15px;letter-spacing:2px}
+  html.nhung header p{display:none}
+  html.nhung .bell{width:48px;height:48px;border-radius:14px}
   .addrow select{background:#151012;border:1.5px solid var(--line);color:var(--text);border-radius:14px;padding:0 10px;font-size:16px}
   .ok{color:var(--ok);font-size:14.5px;margin-top:8px}
 </style>
 </head>
 <body>
+<script>
+// Nhúng trong app Hoa Vinh City: app mẹ mở trang này bằng ?nhung=1&email=...&ten=...
+const NHUNG = (()=>{ try{ return new URLSearchParams(location.search).has('nhung') || window.self !== window.top; }catch(e){ return true; } })();
+const NHUNG_EMAIL = (()=>{ try{ const e=(new URLSearchParams(location.search).get('email')||'').trim().toLowerCase(); return /^[^\s@]+@gmail\.com$/.test(e)?e:''; }catch(e){ return ''; } })();
+const NHUNG_TEN = (()=>{ try{ return (new URLSearchParams(location.search).get('ten')||'').trim().slice(0,60); }catch(e){ return ''; } })();
+const NEWTAB = NHUNG ? ' target="_blank" rel="noopener"' : '';
+if(NHUNG) document.documentElement.classList.add('nhung');
+</script>
 <div class="hero"></div>
 <div class="wrap">
   <header>
@@ -297,7 +314,8 @@ function showLogin(msg){
   stopPoll(); me = null;
   $('#app').hidden = true; $('#login').hidden = false;
   $('#step-email').hidden = false; $('#step-code').hidden = true;
-  $('#email').value = ''; $('#regname').value = '';
+  // Mở từ app Hoa Vinh City thì điền sẵn Gmail + tên của người đang dùng app; mở riêng thì để trống như cũ
+  $('#email').value = NHUNG_EMAIL; $('#regname').value = NHUNG_TEN;
   $('#loginerr').textContent = msg || '';
 }
 let signup = false;
@@ -625,7 +643,7 @@ function showResult(job, url){
   // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
   const prev = url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1');
   $('#result').innerHTML = `<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
-    <div class="row"><a class="btn p" href="${esc(url)}" download>⬇ Tải video</a>
+    <div class="row"><a class="btn p" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>
     <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
     iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>`;
@@ -642,7 +660,7 @@ async function renderHist(cur){
   try{
     const r = await api('my_jobs');
     const h = (r.jobs||[]).filter(x=>x.id!==cur && x.status==='done' && x.video_url && Date.now()-Date.parse(x.created_at) < KEEP_DAYS*86400e3);
-    $('#hist').innerHTML = h.length ? 'Video gần đây của bạn: ' + h.map(x=>`<a href="${esc(x.video_url)}">${new Date(x.created_at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
+    $('#hist').innerHTML = h.length ? 'Video gần đây của bạn: ' + h.map(x=>`<a href="${esc(x.video_url)}"${NEWTAB}>${new Date(x.created_at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
   }catch(e){}
 }
 
