@@ -917,17 +917,50 @@ document.addEventListener('DOMContentLoaded', ()=>{
   t.onclick = ()=>{ ddLech--; veDaDang(); }; s2.onclick = ()=>{ ddLech++; veDaDang(); };
 });
 
+// 19/12/2026: điện thoại (nhất là iPhone) bấm Tải video → tải về máy rồi mở bảng chia sẻ (có "Lưu video").
+// iPhone chỉ cho mở bảng chia sẻ ngay sau khi bấm: tải lâu quá thì nút đổi thành "Lưu vào máy", bấm lần nữa.
+function ganLuuVideo(a, url, jobId){
+  if(!a || !navigator.share || !navigator.canShare) return;
+  try{ if(!navigator.canShare({files:[new File([''], 'x.mp4', {type:'video/mp4'})]})) return; }catch(_){ return; }
+  let tep = null, dangTai = false, moThuong = false;
+  const chiaSe = async ()=>{
+    try{ await navigator.share({files:[tep]}); a.textContent = '✅ Lưu lại lần nữa'; }
+    catch(e){ if(e && e.name === 'AbortError') return; a.textContent = '📲 Lưu vào máy'; toast('Bấm “Lưu vào máy” để mở bảng chia sẻ nha'); }
+  };
+  a.addEventListener('click', async (ev)=>{
+    if(moThuong) return; // tải không được → để nút mở video như cũ
+    ev.preventDefault();
+    if(tep) return chiaSe();
+    if(dangTai) return;
+    dangTai = true; const goc = a.textContent; a.textContent = '⏳ Đang tải video…';
+    try{
+      const r = await fetch(url); if(!r.ok) throw new Error('HTTP '+r.status);
+      const tong = +r.headers.get('content-length') || 0, doc = r.body && r.body.getReader();
+      let parts = [], da = 0;
+      if(doc){ for(;;){ const {done, value} = await doc.read(); if(done) break; parts.push(value); da += value.length;
+        if(tong) a.textContent = '⏳ Đang tải ' + Math.floor(da*100/tong) + '%'; } }
+      else parts = [await r.blob()];
+      tep = new File(parts, (jobId || 'video-hoa-vinh') + '.mp4', {type:'video/mp4'});
+      a.textContent = '📲 Lưu vào máy';
+      await chiaSe();
+    }catch(e){
+      // không tải được (vd: video cũ trên GitHub) → mở link như trước
+      moThuong = true; a.textContent = goc; toast('Bấm “Tải video” lần nữa để mở video, rồi Chia sẻ → Lưu video nha');
+    }finally{ dangTai = false; }
+  });
+}
 function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
   // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
   const prev = job.xem_url || (/[?&]X-Amz-/.test(url) ? url : url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1')); // 19/12: video trên R2 có link xem nhanh riêng
   $('#result').innerHTML = `<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
-    <div class="row"><a class="btn p" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
+    <div class="row"><a class="btn p" id="taiVid" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>
     <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
-    iPhone: video mở ra thì bấm nút Chia sẻ → <b>Lưu video</b> để vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
+    iPhone: bấm <b>Tải video</b> chờ tải xong sẽ hiện bảng chia sẻ, chọn <b>Lưu video</b> là vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
     <div class="mxh" id="mxh"><p class="hen">Đang tải các kênh mạng xã hội của bạn…</p></div>`;
   veMxh({...job, video_url: url});
+  ganLuuVideo($('#taiVid'), url, job.id);
   const vid = $('#result video'); let full = false;
   const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
   vid.addEventListener('error', toFull);
