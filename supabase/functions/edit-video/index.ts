@@ -2,6 +2,7 @@
 // Đăng nhập = phiên app Hoa Vinh City. Chỉ người có dòng ev_ho_so (active) mới dùng được.
 // Giữ kín mã GitHub, gọi máy edit (GitHub Actions) thay cho người dùng.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { AwsClient } from "npm:aws4fetch@1.0.20";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -40,9 +41,30 @@ async function gh(path: string, init: RequestInit = {}) {
 }
 
 const MXH = ["facebook_page", "instagram", "threads", "youtube"];
+
+// ---------- 19/12/2026: video thành phẩm cất ở kho kín Cloudflare R2 (ev/<job>.mp4, -bia.jpg, -xem.mp4) ----------
+// ev_luot.video_url = "r2:ev/<job>.mp4" → khi trả cho trang web thì đổi thành link tạm có chữ ký (6 giờ).
+const R2_ACC = (Deno.env.get("R2_ACCOUNT_ID") || "").trim(), R2_BUCKET = (Deno.env.get("R2_BUCKET") || "hoavinhdangbai").trim();
+const r2 = new AwsClient({ accessKeyId: (Deno.env.get("R2_ACCESS_KEY_ID") || "x").trim(), secretAccessKey: (Deno.env.get("R2_SECRET_ACCESS_KEY") || "x").trim(), service: "s3", region: "auto" });
+const urlR2 = (khoa: string) => `https://${R2_ACC}.r2.cloudflarestorage.com/${R2_BUCKET}/${khoa.split("/").map(encodeURIComponent).join("/")}`;
+async function kyR2(khoa: string, method = "GET", giay = 6 * 3600) {
+  const u = new URL(urlR2(khoa)); u.searchParams.set("X-Amz-Expires", String(giay));
+  return (await r2.sign(new Request(u, { method }), { aws: { signQuery: true } })).url;
+}
+async function coR2(khoa: string) {
+  if (!R2_ACC) return false;
+  try { const r = await r2.fetch(urlR2(khoa), { method: "HEAD" }); return r.ok; } catch { return false; }
+}
+const laR2v = (v: any) => typeof v === "string" && v.startsWith("r2:");
+async function moJob(job: any) { // đổi "r2:..." thành link tạm cho trang web
+  if (!job || !laR2v(job.video_url)) return job;
+  const k = String(job.video_url).slice(3);
+  return { ...job, video_url: await kyR2(k), xem_url: await kyR2(k.replace(/\.mp4$/, "-xem.mp4")), bia_url: await kyR2(k.replace(/\.mp4$/, "-bia.jpg")) };
+}
 const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/[\w\-/?=&.%]+$/;
 
 async function videoUrl(jobId: string): Promise<string | null> {
+  if (await coR2(`ev/${jobId}.mp4`)) return `r2:ev/${jobId}.mp4`;
   const r = await gh("/releases/tags/videos");
   if (!r.ok) return null;
   const rel = await r.json();
@@ -220,7 +242,7 @@ Deno.serve(async (req) => {
           await admin.from("ev_luot").update({ status, video_url: video }).eq("id", job.id);
         }
         return json({
-          job: { ...job, status, video_url: video },
+          job: await moJob({ ...job, status, video_url: video }),
           run: { status: run.status, conclusion: run.conclusion, started: run.run_started_at,
             updated: run.updated_at, html_url: isAdmin ? run.html_url : null },
           steps, error,
@@ -230,7 +252,7 @@ Deno.serve(async (req) => {
       case "my_jobs": {
         const { data } = await admin.from("ev_luot").select("id,status,video_url,skills,created_at")
           .eq("user_id", me.id).order("created_at", { ascending: false }).limit(10);
-        return json({ jobs: data || [] });
+        return json({ jobs: await Promise.all((data || []).map(moJob)) });
       }
 
       // ---------- Admin ----------
@@ -306,6 +328,7 @@ Deno.serve(async (req) => {
         const { data: job } = await admin.from("ev_luot").select("*").eq("id", String(body.job_id)).maybeSingle();
         if (!job || job.user_id !== me.id) throw new HttpError(404, "Không tìm thấy video này.");
         if (job.status !== "done" || !job.video_url) throw new HttpError(400, "Video chưa edit xong.");
+        if (laR2v(job.video_url) && !(await coR2(String(job.video_url).slice(3)))) throw new HttpError(400, "Video này đã đăng xong và được xoá khỏi kho tạm rồi, bạn edit lại video nếu muốn đăng thêm nha.");
         const noiDung = String(body.noi_dung || "").trim().slice(0, 4900);
         if (!noiDung) throw new HttpError(400, "Bạn viết vài dòng nội dung cho bài đăng nha.");
         const ids = (Array.isArray(body.kenh_ids) ? body.kenh_ids : []).map(Number).filter(Boolean);
@@ -325,10 +348,14 @@ Deno.serve(async (req) => {
         const { data: bai, error: be } = await admin.from("bai_dang").insert({ tac_gia_id: me.id, loai: "video", noi_dung: noiDung,
           nguon: "edit_video:" + job.id, trang_thai: "da_hen", hen_gio: henIso, nguoi_duyet_id: me.id }).select("id").single();
         if (be || !bai) throw new HttpError(500, "Không tạo được bài đăng: " + (be?.message || ""));
-        await admin.from("media").insert({ bai_dang_id: bai.id, loai: "video", thu_tu: 0, noi_luu: "url", duong_dan: job.video_url });
+        const r2v = laR2v(job.video_url) ? String(job.video_url).slice(3) : "";
+        await admin.from("media").insert({ bai_dang_id: bai.id, loai: "video", thu_tu: 0, noi_luu: r2v ? "storage" : "url", duong_dan: r2v ? r2v + "#r2" : job.video_url });
         // ảnh bìa: "tu_dong" = ảnh máy edit xuất sẵn (<job>-bia.jpg); hoặc ảnh anh em tải lên kho dang-bai
         let bia = "";
-        if (body.bia === "tu_dong") {
+        if (body.bia === "tu_dong" && r2v) {
+          const kb = r2v.replace(/\.mp4$/, "-bia.jpg");
+          if (await coR2(kb)) bia = kb + "#r2";
+        } else if (body.bia === "tu_dong") {
           const u = String(job.video_url).replace(/\.mp4$/i, "-bia.jpg");
           const h = await fetch(u, { method: "HEAD" }).catch(() => null);
           if (h?.ok) bia = u;
@@ -420,9 +447,11 @@ Deno.serve(async (req) => {
           const bia = m.find((x: any) => x.loai === "bia");
           let anh = "";
           if (bia?.noi_luu === "url") anh = bia.duong_dan;
+          else if (bia?.noi_luu === "storage" && String(bia.duong_dan).endsWith("#r2")) anh = await kyR2(String(bia.duong_dan).slice(0, -3), "GET", 3600);
           else if (bia?.noi_luu === "storage") anh = (await admin.storage.from("dang-bai").createSignedUrl(bia.duong_dan, 3600)).data?.signedUrl || "";
           out.push({ id: b.id, hen_gio: b.hen_gio, noi_dung: String(b.noi_dung || "").slice(0, 200), job_id: String(b.nguon).slice(11),
-            video: m.find((x: any) => x.loai === "video")?.duong_dan || "", anh,
+            video: await (async () => { const v = m.find((x: any) => x.loai === "video"); const d = String(v?.duong_dan || "");
+              return d.endsWith("#r2") ? (v.noi_luu === "storage" ? await kyR2(d.slice(0, -3), "GET", 3600) : "") : d; })(), anh,
             vi_tri: String(m.find((x: any) => x.loai === "vi_tri")?.duong_dan || "").split("|")[1] || "",
             kenh: (ls || []).filter((x: any) => x.bai_dang_id === b.id).map(({ bai_dang_id, ...x }: any) => x) });
         }

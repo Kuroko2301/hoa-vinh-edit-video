@@ -727,7 +727,7 @@ async function poll(){
       const ok = r.run.conclusion==='success';
       const was = LS.get('job_status','');
       LS.set('job_status', ok?'done':'error'); validate();
-      if(ok){ showResult(job, r.job.video_url); if(was==='running') notify('Video đã edit xong 🎉'); }
+      if(ok){ showResult({...job, xem_url: r.job.xem_url, bia_url: r.job.bia_url}, r.job.video_url); if(was==='running') notify('Video đã edit xong 🎉'); }
       else if(was==='running') notify('Edit video bị lỗi 😥');
     }
   }catch(e){ toast(e.message); if(/Không tìm thấy/.test(e.message)){ stopPoll(); LS.set('job',null); LS.set('job_status',''); validate(); } }
@@ -782,11 +782,11 @@ async function veMxh(job){
     <div class="ds" id="mxhDs"></div>`;
   // ----- ảnh bìa -----
   let bia = 'tu_dong';
-  const biaTuDong = String(job.video_url || LS.get('video_url_'+job.id,'') || '').replace(/\.mp4(\?.*)?$/i, '-bia.jpg');
+  const biaTuDong = job.bia_url ? job.bia_url : String(job.video_url || LS.get('video_url_'+job.id,'') || '').replace(/\.mp4(\?.*)?$/i, '-bia.jpg'); const coBia = !!job.bia_url || biaTuDong.endsWith('-bia.jpg');
   const img = $('#biaAnh');
   const veBiaTuDong = ()=>{ bia = 'tu_dong'; $('#biaTuDong').hidden = true; $('#biaGhi').textContent = 'Ảnh tự động lấy từ đầu video (có tiêu đề và giá)'; img.src = biaTuDong; };
   img.onerror = ()=>{ if(bia==='tu_dong'){ bia = null; img.removeAttribute('src'); $('#biaGhi').textContent = 'Video này chưa có ảnh bìa tự động, bạn chọn ảnh từ điện thoại nha (không chọn thì mạng xã hội tự lấy khung đầu).'; } };
-  if(biaTuDong.endsWith('-bia.jpg')) veBiaTuDong(); else img.onerror();
+  if(coBia) veBiaTuDong(); else img.onerror();
   $('#biaTuDong').onclick = veBiaTuDong;
   $('#biaFile').onchange = async e=>{
     const f = e.target.files && e.target.files[0]; e.target.value = ''; if(!f) return;
@@ -797,7 +797,7 @@ async function veMxh(job){
       const up = await sb.storage.from('dang-bai').uploadToSignedUrl(t.path, t.token, blob, {contentType:'image/jpeg'});
       if(up.error) throw up.error;
       bia = {path: t.path}; img.src = URL.createObjectURL(blob);
-      $('#biaGhi').textContent = 'Ảnh bìa bạn chọn'; $('#biaTuDong').hidden = !biaTuDong.endsWith('-bia.jpg');
+      $('#biaGhi').textContent = 'Ảnh bìa bạn chọn'; $('#biaTuDong').hidden = !coBia;
     }catch(err){ if(!(err instanceof AuthErr)) toast('Chưa tải được ảnh bìa: '+err.message); $('#biaGhi').textContent = 'Chưa tải được ảnh, bạn thử lại nha.'; }
   };
   // ----- vị trí -----
@@ -920,7 +920,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 function showResult(job, url){
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
   // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
-  const prev = url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1');
+  const prev = job.xem_url || (/[?&]X-Amz-/.test(url) ? url : url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1')); // 19/12: video trên R2 có link xem nhanh riêng
   $('#result').innerHTML = `<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
     <div class="row"><a class="btn p" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
     <button class="btn s" id="again">Edit video khác</button></div>

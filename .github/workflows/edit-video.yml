@@ -102,19 +102,36 @@ jobs:
       - name: "6. Lưu video thành phẩm"
         env:
           GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_BUCKET: hoavinhdangbai
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
-          gh release view videos >/dev/null 2>&1 || \
-            gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
-          gh release upload videos "work/${JOB_ID}.mp4" --clobber
-          # ảnh bìa tự động cho đăng mạng xã hội (khung có tiêu đề + giá ở đầu video)
-          ffmpeg -y -loglevel error -ss 1.5 -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
-          if [ -f "work/${JOB_ID}-bia.jpg" ]; then gh release upload videos "work/${JOB_ID}-bia.jpg" --clobber || true; fi
-          # bản xem nhanh cho điện thoại (không có cũng không sao, web tự mở bản gốc)
-          if [ -f "work/${JOB_ID}-xem.mp4" ]; then gh release upload videos "work/${JOB_ID}-xem.mp4" --clobber || true; fi
           # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
           cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/videos" \
             --jq ".assets[] | select(.created_at < \"$cutoff\") | .id" | while read -r id; do
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" || true
-            done
+            done || true
+          # ảnh bìa tự động cho đăng mạng xã hội (khung có tiêu đề + giá ở đầu video)
+          ffmpeg -y -loglevel error -ss 1.5 -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
+          # 19/12/2026: có khoá R2 → cất video vào kho kín Cloudflare R2 (robot đăng xong tự xoá, R2 tự dọn sau 3 ngày)
+          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
+            EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            aws s3 cp "work/${JOB_ID}.mp4" "s3://${R2_BUCKET}/ev/${JOB_ID}.mp4" --endpoint-url "$EP" --content-type video/mp4 --only-show-errors
+            if [ -f "work/${JOB_ID}-bia.jpg" ]; then aws s3 cp "work/${JOB_ID}-bia.jpg" "s3://${R2_BUCKET}/ev/${JOB_ID}-bia.jpg" --endpoint-url "$EP" --content-type image/jpeg --only-show-errors || true; fi
+            if [ -f "work/${JOB_ID}-xem.mp4" ]; then aws s3 cp "work/${JOB_ID}-xem.mp4" "s3://${R2_BUCKET}/ev/${JOB_ID}-xem.mp4" --endpoint-url "$EP" --content-type video/mp4 --only-show-errors || true; fi
+            echo "Xong (R2): ${JOB_ID}.mp4"
+            exit 0
+          fi
+          # chưa có khoá R2: lưu ở GitHub Release như cũ
+          gh release view videos >/dev/null 2>&1 || \
+            gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
+          gh release upload videos "work/${JOB_ID}.mp4" --clobber
+          if [ -f "work/${JOB_ID}-bia.jpg" ]; then gh release upload videos "work/${JOB_ID}-bia.jpg" --clobber || true; fi
+          # bản xem nhanh cho điện thoại (không có cũng không sao, web tự mở bản gốc)
+          if [ -f "work/${JOB_ID}-xem.mp4" ]; then gh release upload videos "work/${JOB_ID}-xem.mp4" --clobber || true; fi
           echo "Xong: ${JOB_ID}.mp4"
