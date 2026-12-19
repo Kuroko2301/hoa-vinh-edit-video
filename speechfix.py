@@ -32,6 +32,7 @@ COMMON_FIXES = [
     (r"hàm sang|hàm sen|đàm sen", "Đầm Sen"), (r"vật đồng sản|vật động sản", "bất động sản"),
     (r"(một|1) (trà|chệt|trệt) (thai|hai|2) (lào|làu|lầu)", "1 trệt 2 lầu"),
     (r"(một|1) (trà|chệt|trệt) (một|1) (lào|làu|lầu)", "1 trệt 1 lầu"),
+    (r"(\d{1,2}) (tồng|tổng|tộng) (\d{1,3})", r"\1 đồng \3"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
