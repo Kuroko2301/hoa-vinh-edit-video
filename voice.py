@@ -66,13 +66,19 @@ def spoken_facts(words):
 
     # giá: "5 tỷ", "5 tỷ 8", "5 tỷ 850", "5 tỷ 8 50", "5 tỷ rưỡi", "5,85 tỷ"; nói tắt "6 đồng 8" (= 6.8 tỷ),
     # "6 đồng nhỉnh" (= hơn 6 tỷ một chút)
-    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
+    # Whisper hay nghe "8 đồng 9" thành "8 tồng 9" / "8 tầng 9": số + "tầng" + ngay sau là 1 số trơn (không phẩy,
+    # không có phòng/lầu/m theo sau) là giá, không phải số tầng (căn Quách Đình Bảo 19/12 bị đọc đè thành "5 tầng")
+    price_tang = []
+    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ)|tồng|tổng|tộng|tầng(?=\s\d{1,3}(?!\d|[.,]\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b|wc|toilet|trệt|lửng))))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
         base = _f(m.group(1))
-        if m.group(2).startswith("đồng") and not (1 <= base < 100):
+        if m.group(2) in ("đồng", "tồng", "tổng", "tộng", "tầng") and not (1 <= base < 100):
             continue
+        if m.group(2) == "tầng":
+            price_tang.append(m.start())
         if m.group(4):
             # "6 đồng nhỉnh": khớp mọi giá từ 6 tới dưới 7 tỷ
             add("price", m, [base + k / 100 for k in range(0, 100)])
+            out[-1]["tang"] = m.group(2) == "tầng"
             continue
         tail = re.findall(r"\d{1,3}", m.group(3) or "")
         vals = {base}
@@ -84,6 +90,8 @@ def spoken_facts(words):
             vals.add(base + int(digits) / (10 ** len(digits)))
             vals.add(base + int(t) / (10 ** len(t)))
         add("price", m, sorted(vals))
+        if m.group(2) == "tầng":
+            out[-1]["tang"] = True
     # "1 trệt 1 lửng 1 lầu" = 2–3 tầng: không lấy riêng "1 lầu" ra so với số tầng
     struct = []
     for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*lầu)?", low):
@@ -92,7 +100,7 @@ def spoken_facts(words):
             n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)
             add("floors", m, [n, n - int(m.group(2) or 0)])
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:tầng|lầu)\b", low):
-        if any(a <= m.start() < b for a, b in struct):
+        if any(a <= m.start() < b for a, b in struct) or m.start() in price_tang:
             continue
         add("floors", m, [int(m.group(1))])
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:phòng ngủ|pn\b|phòng\b)", low):
@@ -170,6 +178,9 @@ def find_fixes(words, F, vcfg):
         if sp["kind"] == "length" and F.get("dims_approx"):
             continue
         if any(_scaled_eq(float(v), float(t)) for v in sp["vals"]):
+            continue
+        # "8 tầng 9" chỉ coi là giá khi phần tỷ gần giá tin đăng; xa quá thì không chắc, để nguyên giọng gốc
+        if sp.get("tang") and abs(int(min(sp["vals"])) - int(t)) > 1:
             continue
         # giá nói tròn "hơn 5 tỷ" / "5 tỷ" mà tin đăng 5.85: cố ý nói tròn, không sửa
         if sp["kind"] == "price" and len(sp["vals"]) == 1 and int(sp["vals"][0]) == int(t) \

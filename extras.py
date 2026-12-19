@@ -921,6 +921,19 @@ def _fitv(path, text, size, max_w, weight="Black"):
     return f
 
 
+def _ink(font, text, style=""):
+    """Khung nét mực (trái, trên, phải, dưới) của chữ vẽ bằng _styled quanh tâm (anchor mm):
+    gồm cả dấu, viền và khối nổi 3D, để xếp các dòng không đè nhau."""
+    text = unicodedata.normalize("NFC", text)
+    sw = {"r5": max(3, font.size // 16), "y7": max(3, font.size // 10), "y2": max(4, font.size // 16),
+          "n8": max(4, font.size // 12)}.get(style, 4)
+    l, t, r, b = font.getbbox(text, anchor="mm", stroke_width=sw)
+    if style == "y2":  # khối nổi đen lệch xuống phải 16/128 cỡ chữ
+        r += font.size * 16 / 128
+        b += font.size * 16 / 128
+    return l, t, r, b
+
+
 def _styled(img, xy, text, font, style):
     """Chữ kiểu sprite của Di: r5 (đỏ viền trắng, quầng hồng), y7 (vàng viền đen, quầng vàng),
     y2 (vàng nổi khối đen 3D), n8 (neon đỏ, lõi trắng)."""
@@ -1005,6 +1018,20 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
     VX, HT, HB = geo(FY)
     loai = f.get("loai") or (strong.get("loai") if strong and f.get("loai_auto", True) else "")
     loai_cy = int(f.get("loai_cy", HB + int(258 * sc)))
+    DG = find_font(font_dirs, ("DelaGothicOne-Regular.ttf", "DelaGothic"))
+    BU = find_font(font_dirs, ("Bungee-Regular.ttf", "Bungee"))
+    price_dy = int(92 * sc)  # tâm dòng giá tính từ vạch ngang dưới khung
+    pr_txt = pr_f = None
+    if pr:
+        pr_txt = pr["text"]
+        for a, b in (cfg.get("replace") or {}).items():
+            pr_txt = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(a) + r"(?![\wÀ-ỹ])", b, pr_txt)
+        pr_f = _fitv(DG, pr_txt, int(128 * sc), FW)
+    lo_f = _fitv(BU, loai.upper(), int(100 * sc), FW) if loai else None
+    if pr_f is not None and lo_f is not None:
+        # chân chữ "y" của giá + khối nổi 3D chạm dấu "Ề" của MẶT TIỀN: đẩy dòng loại nhà xuống cho đủ khe hở
+        need = HB + price_dy + _ink(pr_f, pr_txt, "y2")[3] + int(14 * sc) - _ink(lo_f, loai.upper(), "n8")[1]
+        loai_cy = max(loai_cy, int(need))
     # tránh đè mặt: chữ loại nhà / giá nằm dưới khung -> nếu chạm đỉnh đầu thì dời cả form lên, không được thì bỏ chữ loại
     if face_y is not None:
         bottom = (loai_cy + int(60 * sc)) if loai else (HB + int(92 * sc) + int(70 * sc))
@@ -1028,23 +1055,30 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
     # dùng Be Vietnam Pro Black (dấu tách rõ), không có mới quay về Phudu
     PH = find_font(font_dirs, ("BeVietnamPro-Black.ttf",)) or find_font(font_dirs, ("Phudu-Variable.ttf", "Phudu"))
     MO = find_font(font_dirs, ("Montserrat-Black.ttf", "Montserrat_900Black.ttf", "Montserrat"))
-    DG = find_font(font_dirs, ("DelaGothicOne-Regular.ttf", "DelaGothic"))
-    BU = find_font(font_dirs, ("Bungee-Regular.ttf", "Bungee"))
     # ô trái: tên quận, mỗi chữ 1 dòng
     if di:
         name = strip_kind(di["text"]).upper()
         words = name.split() if not name.isdigit() else ["QUẬN", name]
-        cell_w = VX - FX - int(36 * sc)
+        cell_w = VX - FX - int(56 * sc)  # chừa quầng hồng quanh chữ, không chạm vạch dọc
         cell_h = HB - FY - int(30 * sc)
-        size = int(112 * sc)
-        fnt = _fitv(PH, max(words, key=len), size, cell_w)
-        while fnt.size * 1.02 * len(words) > cell_h and fnt.size > 30:
-            fnt = _vfont(PH, fnt.size - 4)
+        # đo theo nét chữ thật (cả dấu Â/Ú và viền trắng): trước đây chỉ đo bề ngang chữ trơn,
+        # dòng cách 1.02 cỡ chữ nên dấu sắc "PHÚ" chạm chân "TÂN" và chữ dài đè vạch dọc của khung
+        gap = int(10 * sc)
+        fnt = _vfont(PH, int(112 * sc))
+        while fnt.size > 30:
+            boxes = [_ink(fnt, w_, "r5") for w_ in words]
+            wide = max(bx[2] - bx[0] for bx in boxes)
+            tall = sum(bx[3] - bx[1] for bx in boxes) + gap * (len(words) - 1)
+            if wide <= cell_w and tall <= cell_h:
+                break
+            fnt = _vfont(PH, fnt.size - 3)
+        boxes = [_ink(fnt, w_, "r5") for w_ in words]
+        tall = sum(bx[3] - bx[1] for bx in boxes) + gap * (len(words) - 1)
         cx, cy = (FX + VX) // 2, (FY + HB) // 2 - int(10 * sc)
-        lh = int(fnt.size * 1.02)
-        y0 = cy - lh * (len(words) - 1) / 2
-        for i, wd_ in enumerate(words):
-            _styled(img, (cx, int(y0 + i * lh)), wd_, fnt, "r5")
+        y = cy - tall / 2
+        for wd_, bx in zip(words, boxes):
+            _styled(img, (int(cx - (bx[0] + bx[2]) / 2), int(y - bx[1])), wd_, fnt, "r5")
+            y += (bx[3] - bx[1]) + gap
     # trên phải: Đường • P.Phường
     st_txt = st["text"] if st else ""
     if st_txt and f.get("street_prefix", False) is False:
@@ -1066,7 +1100,8 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
                                  if rooms else "")] if x)
     lines = [(t, s) for t, s in ((l1, 62), (l2, 48), (l3, 48)) if t]
     if lines:
-        fonts = [_fitv(MO, t, int(s * sc), rw) for t, s in lines]
+        mw = rw - int(36 * sc)  # chừa vạch dọc bên phải khung + viền chữ ("Phòng ngủ" chạm vạch)
+        fonts = [_fitv(MO, t, int(s * sc), mw) for t, s in lines]
         gap = int(6 * sc)
         tot = sum(int(fn.size * 1.15) for fn in fonts) + gap * (len(fonts) - 1)
         y = (HT + HB) // 2 + int(6 * sc) - tot // 2
@@ -1075,14 +1110,10 @@ def make_form_eva(highlights, cfg, path, font_dirs, frame_path, face_y=None, log
             _styled(img, ((VX + FX + FW) // 2, y + hgt // 2), t, fn, "y7")
             y += hgt + gap
     # giá thật
-    if pr:
-        rep = cfg.get("replace") or {}
-        txt = pr["text"]
-        for a, b in rep.items():
-            txt = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(a) + r"(?![\wÀ-ỹ])", b, txt)
-        _styled(img, (W // 2, HB + int(92 * sc)), txt, _fitv(DG, txt, int(128 * sc), FW), "y2")
+    if pr_f is not None:
+        _styled(img, (W // 2, HB + price_dy), pr_txt, pr_f, "y2")
     if loai:
-        _styled(img, (W // 2, loai_cy), loai.upper(), _fitv(BU, loai.upper(), int(100 * sc), FW), "n8")
+        _styled(img, (W // 2, loai_cy), loai.upper(), lo_f, "n8")
     img.save(path)
     return True
 
