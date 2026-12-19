@@ -69,7 +69,7 @@ def spoken_facts(words):
     # Whisper hay nghe "8 đồng 9" thành "8 tồng 9" / "8 tầng 9": số + "tầng" + ngay sau là 1 số trơn (không phẩy,
     # không có phòng/lầu/m theo sau) là giá, không phải số tầng (căn Quách Đình Bảo 19/12 bị đọc đè thành "5 tầng")
     price_tang = []
-    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ)|tồng|tổng|tộng|tầng(?=\s\d{1,3}(?![\d.,]|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b|wc|toilet|trệt|lửng))))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
+    for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ)|tồng|tổng|tộng|tầng(?=\s\d{1,3}(?!\d|[.,]\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b|wc|toilet|trệt|lửng))))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
         base = _f(m.group(1))
         if m.group(2) in ("đồng", "tồng", "tổng", "tộng", "tầng") and not (1 <= base < 100):
             continue
