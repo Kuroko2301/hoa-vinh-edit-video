@@ -219,6 +219,28 @@
   .addrow select{background:#17100E;border:1.5px solid var(--line);color:var(--text);border-radius:14px;padding:0 10px;font-size:16px}
   .ok{color:var(--ok);font-size:14.5px;margin-top:8px}
   .users .reset{display:none!important}
+  /* 20/12/2026 Di: chọn ảnh bìa kiểu Facebook (kéo khung trên dải hình video) */
+  .toast{z-index:99}
+  .mxh .bia img{cursor:pointer}
+  .bed{position:fixed;inset:0;z-index:60;background:#0E0B0A;display:flex;flex-direction:column;color:#F4EAE0;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);touch-action:none;-webkit-user-select:none;user-select:none}
+  .bed .top{display:flex;align-items:center;justify-content:space-between;padding:10px 12px}
+  .bed .top b{font-size:17px}
+  .bed .top button{border:0;border-radius:20px;padding:8px 16px;font-size:16px;font-weight:700;cursor:pointer}
+  .bed .ve{background:#2C211D;color:#F4EAE0;width:40px;height:40px;padding:0!important;font-size:20px!important}
+  .bed .luu{background:#F3C24B;color:#3A1A0A}
+  .bed .luu:disabled{opacity:.5}
+  .bed .khung{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:6px 24px}
+  .bed .khung video{max-width:100%;max-height:100%;aspect-ratio:9/16;border-radius:12px;background:#000;object-fit:contain}
+  .bed .ghi{text-align:center;color:#b9aaa4;font-size:13.5px;line-height:1.45;padding:8px 20px 12px}
+  .bed .dai{position:relative;margin:0 10px;height:72px;border-radius:10px;overflow:hidden;background:#1d1613;touch-action:none;cursor:grab}
+  .bed .dai .hinh{display:flex;height:100%;opacity:.55}
+  .bed .dai canvas{height:100%;flex:1;min-width:0;object-fit:cover}
+  .bed .dai .o{position:absolute;top:0;height:100%;aspect-ratio:9/16;border:3px solid #fff;border-radius:9px;
+    box-shadow:0 0 0 2px rgba(0,0,0,.45),0 4px 14px rgba(0,0,0,.6);box-sizing:border-box;overflow:hidden;pointer-events:none}
+  .bed .dai .o canvas{width:100%;height:100%;display:block}
+  .bed .giay{text-align:center;color:#b9aaa4;font-size:12.5px;margin:6px 0 0}
+  .bed .tv{margin:12px 10px 10px;background:#2C211D;border:0;color:#F4EAE0;border-radius:10px;padding:13px;font-size:15.5px;font-weight:600;cursor:pointer}
 </style>
 </head>
 <body>
@@ -752,6 +774,76 @@ function nenAnh(f){ // thu ảnh về tối đa 1080x1920, JPEG, cho nhẹ khi g
     c.toBlob(b=> b ? res(b) : rej(new Error('Không đọc được ảnh')), 'image/jpeg', 0.9); URL.revokeObjectURL(im.src); };
     im.onerror = ()=> rej(new Error('Không đọc được ảnh')); im.src = URL.createObjectURL(f); });
 }
+// ===== 20/12/2026 Di: chọn ảnh bìa giống Facebook — kéo khung trắng trên dải hình để chọn khung hình trong video =====
+function choDoi(el, ev, ms){ return new Promise((res, rej)=>{ let h;
+  const ok = ()=>{ clearTimeout(h); el.removeEventListener(ev, ok); el.removeEventListener('error', sai); res(); };
+  const sai = ()=>{ clearTimeout(h); el.removeEventListener(ev, ok); el.removeEventListener('error', sai); rej(new Error('video')); };
+  el.addEventListener(ev, ok); el.addEventListener('error', sai); h = setTimeout(()=>{ el.removeEventListener(ev, ok); el.removeEventListener('error', sai); rej(new Error('cham')); }, ms||15000); }); }
+async function moVideoBia(src){ // video đọc được từng khung (kho R2 cho phép trang lấy hình)
+  const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.muted = true; v.playsInline = true;
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', ''); v.preload = 'auto'; v.src = src;
+  if(v.readyState < 1) await choDoi(v, 'loadedmetadata');
+  try{ await v.play(); }catch(e){} v.pause(); // iPhone: phải "chạm" play một lần mới tua & vẽ được
+  return v; }
+async function tuaToi(v, t){ t = Math.max(0, Math.min(t, (v.duration||1) - 0.05));
+  if(Math.abs(v.currentTime - t) < 0.01 && v.readyState >= 2) return; v.currentTime = t; await choDoi(v, 'seeked', 12000); }
+function veKhung(v, cv){ const c = cv.getContext('2d'), w = cv.width, h = cv.height, vw = v.videoWidth || 9, vh = v.videoHeight || 16;
+  const k = Math.max(w/vw, h/vh); c.drawImage(v, (w - vw*k)/2, (h - vh*k)/2, vw*k, vh*k); }
+function moChonBia({src, srcGoc, tDau, onLuu, onThuVien}){
+  const d = document.createElement('div'); d.className = 'bed';
+  d.innerHTML = `<div class="top"><button class="ve" aria-label="Quay lại">←</button><b>Chỉnh sửa ảnh bìa</b><button class="luu" disabled>Lưu</button></div>
+    <div class="khung"><video muted playsinline webkit-playsinline preload="auto"></video></div>
+    <div class="ghi">Kéo khung trắng bên dưới để chọn một khung hình trong video làm ảnh bìa, hoặc chọn hình trong thư viện của bạn.</div>
+    <div class="dai"><div class="hinh"></div><div class="o"><canvas width="90" height="160"></canvas></div></div>
+    <div class="giay">Đang tải video…</div>
+    <button class="tv">＋ Thêm từ thư viện</button>`;
+  document.body.appendChild(d); const cuonCu = document.body.style.overflow; document.body.style.overflow = 'hidden';
+  const dong = ()=>{ document.body.style.overflow = cuonCu; d.remove(); try{ v.removeAttribute('src'); v.load(); }catch(e){} };
+  const v = d.querySelector('.khung video'), dai = d.querySelector('.dai'), o = d.querySelector('.o'), oc = o.querySelector('canvas');
+  const luu = d.querySelector('.luu'), giay = d.querySelector('.giay');
+  d.querySelector('.ve').onclick = dong;
+  d.querySelector('.tv').onclick = ()=>{ dong(); onThuVien(); };
+  let t = tDau || 1.5, dur = 0, ban = false, cho = null;
+  const fmt = x => (Math.floor(x/60)) + ':' + String(Math.floor(x%60)).padStart(2,'0');
+  const datO = ()=>{ const W = dai.clientWidth, w = o.offsetWidth; o.style.left = (dur ? (t/dur)*(W - w) : 0) + 'px'; giay.textContent = 'Khung ở giây ' + fmt(t) + ' / ' + fmt(dur); };
+  const tua = async x=>{ if(ban){ cho = x; return; } ban = true;
+    try{ await tuaToi(v, x); veKhung(v, oc); }catch(e){} ban = false;
+    if(cho !== null){ const y = cho; cho = null; tua(y); } };
+  const keo = e=>{ const r = dai.getBoundingClientRect(), w = o.offsetWidth;
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left - w/2) / Math.max(1, r.width - w))); t = f * dur; datO(); tua(t); };
+  dai.addEventListener('pointerdown', e=>{ if(!dur) return; dai.setPointerCapture(e.pointerId); keo(e); });
+  dai.addEventListener('pointermove', e=>{ if(dur && dai.hasPointerCapture(e.pointerId)) keo(e); });
+  (async ()=>{
+    try{
+      v.crossOrigin = 'anonymous'; v.src = src;
+      if(v.readyState < 1) await choDoi(v, 'loadedmetadata'); try{ await v.play(); }catch(e){} v.pause();
+      dur = v.duration || 0; t = Math.min(t, Math.max(0, dur - 0.05)); datO(); await tua(t); luu.disabled = false;
+      // dải hình nhỏ (8 khung) bằng một video riêng, chạy nền
+      const n = 8, hinh = d.querySelector('.hinh'), cs = [];
+      for(let i=0;i<n;i++){ const c = document.createElement('canvas'); c.width = 54; c.height = 96; hinh.appendChild(c); cs.push(c); }
+      const v2 = await moVideoBia(src);
+      for(let i=0;i<n && d.isConnected;i++){ try{ await tuaToi(v2, (i + 0.5) * dur / n); veKhung(v2, cs[i]); }catch(e){} }
+      v2.removeAttribute('src'); v2.load();
+    }catch(e){
+      giay.textContent = 'Video này chưa chọn khung được (video cũ hoặc mạng yếu). Bấm “Thêm từ thư viện” để chọn hình nha.';
+    }
+  })();
+  luu.onclick = async ()=>{
+    luu.disabled = true; luu.textContent = 'Đang lưu…';
+    let blob = null;
+    try{ // lấy khung nét từ bản gốc 1080p
+      if(srcGoc && srcGoc !== src){ const g = await moVideoBia(srcGoc); await tuaToi(g, t);
+        const c = document.createElement('canvas'); c.width = g.videoWidth; c.height = g.videoHeight; c.getContext('2d').drawImage(g, 0, 0);
+        blob = await new Promise(r=> c.toBlob(r, 'image/jpeg', 0.92)); g.removeAttribute('src'); g.load(); }
+    }catch(e){ blob = null; }
+    try{
+      if(!blob){ await tuaToi(v, t); const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+        blob = await new Promise(r=> c.toBlob(r, 'image/jpeg', 0.92)); }
+      if(!blob) throw new Error('trong');
+    }catch(e){ luu.disabled = false; luu.textContent = 'Lưu'; toast('Không lấy được khung hình này, bạn chọn “Thêm từ thư viện” nha'); return; }
+    dong(); onLuu(blob, t);
+  };
+}
 async function veMxh(job){
   const box = $('#mxh'); if(!box) return;
   let r; try{ r = await api('mxh_kenh'); }catch(e){ box.innerHTML = '<p class="hen">Chưa tải được kênh: '+esc(e.message)+'</p>'; return; }
@@ -770,7 +862,7 @@ async function veMxh(job){
     <div class="kenh" id="mxhKenh">${nut}</div>
     ${thieu?'<p class="hen">Kênh nào chưa kết nối thì vào app Hoa Vinh City, mục <b>Kết nối mạng xã hội</b> để nối nha.</p>':''}
     <div class="bia"><img id="biaAnh" alt=""><div style="flex:1;min-width:0"><b>🖼 Ảnh bìa</b><small id="biaGhi">Ảnh tự động lấy từ đầu video (có tiêu đề và giá)</small>
-      <label>📷 Chọn ảnh khác<input type="file" accept="image/*" id="biaFile" hidden></label><button id="biaTuDong" hidden>Dùng ảnh tự động</button></div></div>
+      <button id="biaSua">✏️ Chỉnh sửa ảnh bìa</button><input type="file" accept="image/*" id="biaFile" hidden><button id="biaTuDong" hidden>Dùng ảnh tự động</button></div></div>
     <div class="vt" style="display:none"><!-- 19/12/2026 Di: bỏ ô Vị trí (Meta chưa cấp quyền tìm địa điểm) --><b>📍 Vị trí</b><small>Gắn vào Instagram (Facebook, Threads, YouTube chưa cho gắn vị trí khi đăng tự động)</small>
       <div class="chon" id="vtChon"></div>
       <div class="tim"><input id="vtQ" placeholder="Tìm địa điểm, vd: Quận 3, Hồ Chí Minh"><button class="nho" id="vtTim">Tìm</button></div>
@@ -788,18 +880,27 @@ async function veMxh(job){
   img.onerror = ()=>{ if(bia==='tu_dong'){ bia = null; img.removeAttribute('src'); $('#biaGhi').textContent = 'Video này chưa có ảnh bìa tự động, bạn chọn ảnh từ điện thoại nha (không chọn thì mạng xã hội tự lấy khung đầu).'; } };
   if(coBia) veBiaTuDong(); else img.onerror();
   $('#biaTuDong').onclick = veBiaTuDong;
-  $('#biaFile').onchange = async e=>{
-    const f = e.target.files && e.target.files[0]; e.target.value = ''; if(!f) return;
+  const taiBia = async (blob, ghi)=>{
     $('#biaGhi').textContent = 'Đang tải ảnh bìa lên…';
     try{
-      const blob = await nenAnh(f);
       const t = await api('bia_tai_len');
       const up = await sb.storage.from('dang-bai').uploadToSignedUrl(t.path, t.token, blob, {contentType:'image/jpeg'});
       if(up.error) throw up.error;
       bia = {path: t.path}; img.src = URL.createObjectURL(blob);
-      $('#biaGhi').textContent = 'Ảnh bìa bạn chọn'; $('#biaTuDong').hidden = !coBia;
+      $('#biaGhi').textContent = ghi; $('#biaTuDong').hidden = !coBia;
     }catch(err){ if(!(err instanceof AuthErr)) toast('Chưa tải được ảnh bìa: '+err.message); $('#biaGhi').textContent = 'Chưa tải được ảnh, bạn thử lại nha.'; }
   };
+  $('#biaFile').onchange = async e=>{
+    const f = e.target.files && e.target.files[0]; e.target.value = ''; if(!f) return;
+    try{ await taiBia(await nenAnh(f), 'Ảnh bìa bạn chọn từ thư viện'); }catch(err){ toast(err.message); }
+  };
+  // 20/12: mở màn "Chỉnh sửa ảnh bìa" kiểu Facebook
+  let tBia = LS.get('bia_t_'+job.id, null);
+  const moSua = ()=> moChonBia({src: job.xem_src || job.video_url, srcGoc: job.video_url, tDau: tBia == null ? 1.5 : tBia,
+    onThuVien: ()=> $('#biaFile').click(),
+    onLuu: (blob, t)=>{ tBia = t; LS.set('bia_t_'+job.id, t);
+      taiBia(blob, 'Khung hình ở giây ' + Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0') + ' trong video'); } });
+  $('#biaSua').onclick = moSua; img.onclick = moSua;
   // ----- vị trí -----
   let viTri = LS.get('vi_tri_chon', null);
   const veViTri = ()=>{
@@ -959,7 +1060,7 @@ function showResult(job, url){
     <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
     iPhone: bấm <b>Tải video</b> chờ tải xong sẽ hiện bảng chia sẻ, chọn <b>Lưu video</b> là vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
     <div class="mxh" id="mxh"><p class="hen">Đang tải các kênh mạng xã hội của bạn…</p></div>`;
-  veMxh({...job, video_url: url});
+  veMxh({...job, video_url: url, xem_src: prev});
   ganLuuVideo($('#taiVid'), url, job.id);
   const vid = $('#result video'); let full = false;
   const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
