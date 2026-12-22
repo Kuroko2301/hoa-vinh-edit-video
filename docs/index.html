@@ -132,7 +132,7 @@
   .mxh .nhanh button.on{border-color:#5BD3AE;background:#15493C}
   .mxh .nhanh button em{display:block;font-style:normal;font-size:12px;color:#F3C24B;margin-top:2px}
   .mxh .coLich{margin-top:8px;background:#2B2410;border:1px solid #6B5620;color:#F9E3A6;border-radius:12px;padding:9px 12px;font-size:14px;line-height:1.45}
-  .mxh .lich.tat{opacity:.4;pointer-events:none}
+  .mxh .tat{opacity:.35;pointer-events:none;filter:grayscale(.6)}
   .mxh .hen.loi{color:#F3C24B}
   .mxh .kenh{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .mxh .kenh button{flex:1 1 45%;display:flex;align-items:center;gap:8px;background:#0B1F1A;border:1.5px solid #2B4A42;color:var(--text);border-radius:12px;padding:10px;font-size:14px;cursor:pointer;text-align:left}
@@ -956,8 +956,9 @@ async function veMxh(job){
   const capNhatHen = ()=>{
     const ngay = $('#mxhNgay').checked, hen = henDangChon(), iso = isoNgay(hen), qua = hen <= new Date();
     $('#ngayDang').value = iso; box.querySelector('.lich').classList.toggle('tat', ngay);
+    $('#gioDang').closest('.gio').classList.toggle('tat', ngay); $('#gioDang').disabled = $('#ngayDang').disabled = ngay; // Đăng ngay → khoá cả giờ lẫn ngày
     $('#ngayNhanh').innerHTML = Array.from({length: HEN_TOI_DA+1}, (_, n)=> n).map(n=>{ const d = congNgay(n), v = isoNgay(d);
-      return `<button data-ng="${v}" class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small>${lichNgay(v).length?`<em>🎬 ${lichNgay(v).length} video</em>`:''}</button>`; }).join('');
+      return `<button data-ng="${v}" ${ngay?'disabled':''} class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small>${lichNgay(v).length?`<em>🎬 ${lichNgay(v).length} video</em>`:''}</button>`; }).join('');
     $('#ngayNhanh').querySelectorAll('[data-ng]').forEach(b=> b.onclick = ()=> datNgay(b.dataset.ng));
     const co = lichNgay(iso), el = $('#coLich'); el.hidden = !co.length;
     if(co.length) el.textContent = `📌 Bạn đang có ${co.length} video lên lịch đăng vào ${hen.toLocaleDateString('vi-VN',{weekday:'long'})}, ngày ${iso.slice(8)}/${iso.slice(5,7)} lúc ${co.map(d=> d.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})).join(', ')}.`;
