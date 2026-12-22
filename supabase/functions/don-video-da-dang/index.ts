@@ -1,7 +1,6 @@
-// LUẬT 22/12/2026 (Di): video nào đã đăng xong thì xoá video gốc liền cho nhẹ kho.
-// Cron gọi mỗi phút khi có video vừa đăng xong (kèm x-robot-key). Mọi kênh đã nhận xong video → xoá trên R2:
-// bản gốc, bản xem nhanh, ảnh bìa, cả bản chép hẹn xa (ev/ và hen/). Facebook tải video chậm nên hỏi Facebook
-// trước; chưa chắc chắn thì để phút sau (robot mxh-dang-bai vẫn dọn sau 30 phút).
+// LUẬT 22/12/2026 (Di): video edit xong giữ đủ 3 ngày như cũ, dù đã đăng hay chưa (ev/ do R2 tự xoá sau 3 ngày).
+// Bài hẹn xa hơn 3 ngày dùng bản chép hen/: đăng xong là video đã quá 3 ngày → xoá bản chép liền.
+// Cron gọi mỗi phút khi có bài vừa xong (kèm x-robot-key). Đánh dấu media để robot mxh-dang-bai KHÔNG xoá ev/ sau 30 phút.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 
@@ -31,37 +30,42 @@ Deno.serve(async (req) => {
   if (!ch?.gia_tri || req.headers.get("x-robot-key") !== ch.gia_tri) return json({ loi: "Sai khoá robot" }, 401);
   const { data: ds, error } = await db.from("media").select("bai_dang_id,duong_dan,bai_dang!inner(hen_gio)")
     .eq("loai", "video").eq("noi_luu", "storage").or("duong_dan.like.ev/%,duong_dan.like.hen/%")
-    .lte("bai_dang.hen_gio", new Date().toISOString()).order("bai_dang_id", { ascending: false }).limit(60);
+    .lte("bai_dang.hen_gio", new Date().toISOString()).order("bai_dang_id").limit(200);
   if (error) return json({ loi: error.message }, 500);
+  const { data: tt, error: et } = await db.from("dang_len_kenh").select("bai_dang_id,trang_thai,kenh_id,ma_bai_tren_kenh,kenh_mxh(nen_tang)")
+    .in("bai_dang_id", (ds || []).map((v: any) => v.bai_dang_id)).limit(1000);
+  if (et) return json({ loi: et.message }, 500);
   const kq: any[] = [];
   for (const v of ds || []) {
+    const id = v.bai_dang_id, d = String(v.duong_dan);
     try {
-      const id = v.bai_dang_id, ten = String(v.duong_dan).match(/^(?:ev|hen)\/(.+)\.mp4#r2$/)?.[1];
-      if (!ten) continue;
-      const { data: ls } = await db.from("dang_len_kenh").select("trang_thai,kenh_id,ma_bai_tren_kenh,kenh_mxh(nen_tang)").eq("bai_dang_id", id);
-      // còn kênh chờ / lỗi / hỏng → chưa xoá ở đây
-      if (!ls?.length || !ls.every((x: any) => XONG.includes(x.trang_thai)) || ls.some((x: any) => x.trang_thai === "hong")) continue;
-      const da = ls.filter((x: any) => x.trang_thai === "xong");
-      if (!da.length) continue;
-      let nhan = true;
-      for (const l of da as any[]) if (l.kenh_mxh?.nen_tang === "facebook_page" && !(await fbDaNhan(l))) nhan = false;
-      if (!nhan) { kq.push({ id, cho: "facebook" }); continue; }
-      // bài khác còn hẹn đăng cùng video → chỉ đánh dấu bài này, bài đăng sau cùng sẽ xoá tệp
-      const { data: cung, error: ec } = await db.from("media").select("bai_dang_id").eq("loai", "video").eq("noi_luu", "storage")
-        .in("duong_dan", [`ev/${ten}.mp4#r2`, `hen/${ten}.mp4#r2`]).neq("bai_dang_id", id);
-      if (ec) throw new Error(ec.message);
-      if (!cung?.length) for (const t of ["ev/", "hen/"]) for (const d of [".mp4", "-xem.mp4", "-bia.jpg"]) await xoaR2(t + ten + d);
-      // ảnh bìa tự chọn nằm trong kho Supabase
-      const { data: bia } = await db.from("media").select("duong_dan").eq("bai_dang_id", id).eq("loai", "bia").eq("noi_luu", "storage");
-      const sb = (bia || []).map((b: any) => String(b.duong_dan)).filter((d) => !d.endsWith("#r2"));
-      if (sb.length) {
-        const { data: dung } = await db.from("media").select("duong_dan").in("duong_dan", sb).eq("noi_luu", "storage").neq("bai_dang_id", id);
-        const xoa = sb.filter((d) => !(dung || []).some((x: any) => x.duong_dan === d));
-        if (xoa.length) await db.storage.from("dang-bai").remove(xoa);
-      }
-      await db.from("media").update({ noi_luu: "da_xoa" }).eq("bai_dang_id", id).in("loai", ["video", "bia"]).eq("noi_luu", "storage");
-      kq.push({ id, xoa: !cung?.length });
-    } catch (e) { console.error("don", v.bai_dang_id, String(e)); kq.push({ id: v.bai_dang_id, loi: String(e) }); }
+      const ls = (tt || []).filter((x: any) => x.bai_dang_id === id) as any[];
+      if (!ls.length || !ls.every((x) => XONG.includes(x.trang_thai))) continue; // còn kênh chờ
+      const huyHet = ls.every((x) => x.trang_thai === "huy");
+      const m = d.match(/^hen\/(.+)\.mp4#r2$/);
+      if (m && !huyHet) {
+        if (ls.some((x) => x.trang_thai === "hong")) continue; // có kênh hỏng: robot dọn bản chép sau 30 phút
+        let nhan = true; // Facebook tải video chậm → chắc chắn nhận xong mới xoá
+        for (const l of ls) if (l.trang_thai === "xong" && l.kenh_mxh?.nen_tang === "facebook_page" && !(await fbDaNhan(l))) nhan = false;
+        if (!nhan) { kq.push({ id, cho: "facebook" }); continue; }
+        const { data: cung, error: ec } = await db.from("media").select("bai_dang_id").eq("loai", "video").eq("noi_luu", "storage").eq("duong_dan", d).neq("bai_dang_id", id);
+        if (ec) throw new Error(ec.message);
+        if (!cung?.length) for (const duoi of [".mp4", "-bia.jpg"]) await xoaR2("hen/" + m[1] + duoi);
+        kq.push({ id, xoa: !cung?.length });
+      } else kq.push({ id, giu: true });
+      // ev/: không đụng tệp, chỉ đánh dấu. Ảnh bìa tự chọn (kho Supabase) dọn sau ở dưới.
+      const { error: eu } = await db.from("media").update({ noi_luu: huyHet ? "da_huy" : "da_xong" }).eq("bai_dang_id", id).in("loai", ["video", "bia"]).eq("noi_luu", "storage");
+      if (eu) throw new Error(eu.message);
+    } catch (e) { console.error("don", id, String(e)); kq.push({ id, loi: String(e) }); }
+  }
+  // ảnh bìa tự chọn trong kho Supabase: quá 3 ngày sau giờ đăng → xoá
+  const { data: bia } = await db.from("media").select("id,duong_dan,bai_dang!inner(hen_gio)").eq("loai", "bia").in("noi_luu", ["da_xong", "da_huy"])
+    .not("duong_dan", "like", "%#r2").lt("bai_dang.hen_gio", new Date(Date.now() - 3 * 86400e3).toISOString()).limit(50);
+  for (const b of bia || []) {
+    const { data: dung, error: ed } = await db.from("media").select("id").eq("duong_dan", b.duong_dan).eq("noi_luu", "storage").limit(1);
+    if (ed || dung?.length) continue;
+    const { error: ex } = await db.storage.from("dang-bai").remove([b.duong_dan]);
+    if (!ex) await db.from("media").update({ noi_luu: "da_xoa" }).eq("id", b.id);
   }
   return json({ ok: true, kq });
 });
