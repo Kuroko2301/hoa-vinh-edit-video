@@ -10,6 +10,7 @@ import math
 import os
 import re
 import subprocess
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -69,6 +70,16 @@ def post_specs(highlights, exact_price):
     return ", ".join(bits)
 
 
+def fix_name(title, name):
+    """AI đôi khi viết sai dấu tên quận ("TÂN PHỦ"): sửa theo đúng tên trong tin đăng."""
+    from houseinfo import strip_accents
+    title, name = unicodedata.normalize("NFC", title), unicodedata.normalize("NFC", name or "").upper()
+    if len(name) < 4:
+        return title
+    i = strip_accents(title).upper().find(strip_accents(name))
+    return title[:i] + name + title[i + len(name):] if i >= 0 else title
+
+
 def _oidc():
     """Chữ ký GitHub Actions: chứng minh yêu cầu đến từ máy edit của repo này."""
     url, tok = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
@@ -114,7 +125,7 @@ def make(S, cfg, highlights, log):
         except urllib.error.HTTPError as e:
             log(f"Tiêu đề AI: {json.loads(e.read() or b'{}').get('loi') or e.code}, dùng tiêu đề cũ")
             return None
-        title = str(res.get("tieu_de") or "").strip()
+        title = fix_name(str(res.get("tieu_de") or "").strip(), body["quan"])
         if title:
             log(f"Tiêu đề AI ({res.get('ai')}, {len(body['hinh'])} hình): {title}")
         return title or None
