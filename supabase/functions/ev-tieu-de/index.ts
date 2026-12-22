@@ -101,11 +101,13 @@ Cách làm:
 1. "thay": nhìn hình, liệt kê điểm mạnh THẤY RÕ (thang máy, sân thượng, nội thất mới, hẻm rộng xe hơi vào, căn góc, giếng trời...). Không chắc thì không ghi.
 2. "tieu_de": 6 câu khác kiểu nhau, câu hay nhất đứng đầu. Mỗi câu TỐI ĐA ${DAI} KÝ TỰ kể cả khoảng trắng (khoảng 4 đến 6 chữ), viết trọn ý, tiếng Việt tự nhiên có dấu.
    Mỗi câu xoáy vào MỘT điểm cụ thể nhất, đáng tiền nhất của đúng căn này, tạo tò mò bằng câu hỏi, sự bất ngờ hoặc tương phản.
-   Câu hay: "HẺM NHỎ, NHÀ CÓ THANG MÁY?", "NGANG 4M MÀ RỘNG VẬY SAO?", "MỞ CỬA SAU LÀ THẤY CHỢ". Câu dở, chung chung: "NHÀ ĐẸP GIÁ TỐT", "CƠ HỘI VÀNG", "SIÊU PHẨM".
+   Ưu tiên: loại nhà hiếm (mặt tiền, căn góc, hẻm xe hơi) ghép với con số nổi bật (số tầng, số phòng, bề ngang) hoặc thứ bất ngờ thấy trong hình.
+   Câu hay: "HẺM NHỎ, NHÀ CÓ THANG MÁY?", "NGANG 4M MÀ 6 PHÒNG NGỦ?", "MẶT TIỀN 5 TẦNG CÒN SÓT?", "MỞ CỬA SAU LÀ THẤY CHỢ". Đừng chép lại câu mẫu.
+   Câu dở vì chung chung hoặc khen suông: "NHÀ ĐẸP GIÁ TỐT", "CƠ HỘI VÀNG", "HẺM SẠCH ĐẸP QUÁ", "SAO SANG THẾ?".
 3. "bai_dang": 1 câu mở đầu bài đăng mạng xã hội, 40 đến 90 ký tự, gây tò mò, cùng ý với câu tiêu đề đầu tiên.
 
 Bắt buộc:
-- Chỉ dùng điều thấy trong hình hoặc có trong thông số, lời nói. Thông số thắng lời nói. Không bịa, không hứa lời lãi, không chê căn nhà.
+- Chỉ dùng điều thấy trong hình hoặc có trong thông số, lời nói. Thông số luôn đúng: thông số ghi mặt tiền thì không được gọi là hẻm, và ngược lại. Không bịa, không hứa lời lãi, không chê căn nhà.
 - Con số chỉ được lấy đúng từ thông số hoặc lời nói. KHÔNG viết giá (video đã có dòng giá riêng).
 - KHÔNG viết số nhà, tên đường, tên phường, tên người, số điện thoại, tên công ty. Được nêu quận.
 - Không emoji, không hashtag, không dấu ngoặc kép.
@@ -125,8 +127,16 @@ function soat(raw: unknown, max: number, min: number, ctx: { so: Set<string>; ca
   if (soTrong(s).some((x) => !ctx.so.has(x))) return "";                                  // số không có trong thông số
   if (ctx.cam.some((c) => k.includes(" " + c + " "))) return "";                          // tên đường, tên phường
   // nhà trong hẻm thì không được gọi là nhà mặt tiền
-  if (/ (mat tien|mat pho) /.test(k) && !/ (sat|gan|cach|ra|toi|den) /.test(k) && !/^(mat tien|can goc)/.test(ctx.loai)) return "";
+  if (/ (mat tien|mat pho) /.test(k) && !/ (sat|gan|cach|ra|toi|den) /.test(k) && !/^(nha )?(mat tien|can goc)/.test(ctx.loai)) return "";
+  if (/ hem /.test(k) && /^(nha )?mat tien/.test(ctx.loai)) return "";
   return s;
+}
+
+/** Câu cụ thể (con số, điểm mạnh thật) được chọn trước câu khen suông. */
+function diem(s: string) {
+  const k = " " + khongDau(s).replace(/[^a-z0-9]+/g, " ") + " ";
+  return (/\d/.test(k) ? 2 : 0) + (/ (thang may|mat tien|can goc|san thuong|phong ngu|xe hoi|o to|xe tai|no hau|dong tien|gieng troi|ho boi|gara|cho|cong vien) /.test(k) ? 2 : 0) +
+    (s.endsWith("?") ? 1 : 0) - (/ (dep|sach|sang|xin|tuyet|sieu|tot) /.test(k) ? 2 : 0);
 }
 
 async function viet(b: any) {
@@ -149,7 +159,7 @@ async function viet(b: any) {
     systemInstruction: { parts: [{ text: LUAT }] },
     contents: [{ role: "user", parts }],
     generationConfig: {
-      responseMimeType: "application/json", temperature: 0.9, maxOutputTokens: 3000,
+      responseMimeType: "application/json", temperature: 0.9, maxOutputTokens: 3000, thinkingConfig: { thinkingLevel: "low" },
       responseSchema: {
         type: "OBJECT",
         properties: {
@@ -163,12 +173,13 @@ async function viet(b: any) {
   });
   if (!kq.o) return json({ loi: "AI đang bận: " + kq.loi }, 502);
   const ctx = { so: new Set(soTrong(thongSo + " " + loiNoi)), cam, loai };
-  const cau = (Array.isArray(kq.o.tieu_de) ? kq.o.tieu_de : []).map((x: unknown) => soat(x, DAI, 8, ctx)).filter(Boolean);
+  const cau = (Array.isArray(kq.o.tieu_de) ? kq.o.tieu_de : []).map((x: unknown) => soat(x, DAI, 8, ctx)).filter(Boolean)
+    .sort((a: string, b: string) => diem(b) - diem(a));
   const tieuDe = (cau[0] || "").toLocaleUpperCase("vi");
   const mo = soat(kq.o.bai_dang, 120, 15, ctx) || (tieuDe ? tieuDe.charAt(0) + tieuDe.slice(1).toLocaleLowerCase("vi") : "");
   if (!tieuDe) { console.error("[tieu-de] khong cau nao dat"); return json({ loi: "AI chưa viết được câu đạt yêu cầu" }, 502); }
   const res = { tieu_de: tieuDe, bai_dang: mo ? [mo, chuoi(b.thong_so_bai, 160)].filter(Boolean).join(" | ") : "",
-    thay: (Array.isArray(kq.o.thay) ? kq.o.thay : []).map((x: unknown) => chuoi(x, 60)).filter(Boolean).slice(0, 6), ai: kq.ai };
+    thay: (Array.isArray(kq.o.thay) ? kq.o.thay : []).map((x: unknown) => chuoi(x, 60)).filter(Boolean).slice(0, 6), ung_vien: cau, ai: kq.ai };
   await admin.from("ev_cai_dat").upsert({ key: khoa, value: JSON.stringify(res), updated_at: new Date().toISOString() });
   // video chỉ giữ 3 ngày → dọn tiêu đề cũ hơn 10 ngày
   await admin.from("ev_cai_dat").delete().like("key", "tieu\\_de:%").lt("updated_at", new Date(Date.now() - 10 * 86400e3).toISOString());
