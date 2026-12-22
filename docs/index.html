@@ -130,6 +130,8 @@
   .mxh .nhanh button{flex:none;background:#0B1F1A;border:1.5px solid #2B4A42;color:var(--text);border-radius:12px;padding:7px 12px;font-size:14px;line-height:1.25;cursor:pointer;text-align:center}
   .mxh .nhanh button small{display:block;color:var(--muted);font-size:12px}
   .mxh .nhanh button.on{border-color:#5BD3AE;background:#15493C}
+  .mxh .nhanh button em{display:block;font-style:normal;font-size:12px;color:#F3C24B;margin-top:2px}
+  .mxh .coLich{margin-top:8px;background:#2B2410;border:1px solid #6B5620;color:#F9E3A6;border-radius:12px;padding:9px 12px;font-size:14px;line-height:1.45}
   .mxh .lich.tat{opacity:.4;pointer-events:none}
   .mxh .hen.loi{color:#F3C24B}
   .mxh .kenh{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -769,7 +771,7 @@ function stopPoll(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; }
 
 // ===== Đăng lên đa nền tảng (18/12/2026): dùng robot đăng bài của Hoa Vinh City =====
 const MXH_TEN = {facebook_page:['📘','Facebook'], instagram:['📸','Instagram'], threads:['🧵','Threads'], youtube:['▶️','YouTube']};
-let mxhTimer = null;
+let mxhTimer = null, taiLich = ()=>{}; // taiLich: tải lại các video đang lên lịch (gán trong veMxh)
 function henLuc(gio){ // lần tới của giờ mặc định (hôm nay, đã qua thì ngày mai)
   const [h,m] = (gio||'19:00').split(':').map(Number); const d = new Date(); d.setHours(h, m, 0, 0);
   if(d.getTime() < Date.now() + 2*60e3) d.setDate(d.getDate()+1);
@@ -878,7 +880,7 @@ async function veMxh(job){
   box.innerHTML = `<h4>📣 Đăng lên mạng xã hội</h4>
     <label class="gio">🕐 Đặt thời gian đăng mặc định <input type="time" id="gioDang" value="${esc(gio)}"></label>
     <div class="lich"><label class="gio">📅 Ngày đăng <input type="date" id="ngayDang" min="${isoNgay(congNgay(0))}" max="${isoNgay(congNgay(HEN_TOI_DA))}"></label>
-      <div class="nhanh" id="ngayNhanh"></div></div>
+      <div class="nhanh" id="ngayNhanh"></div><div class="coLich" id="coLich" hidden></div></div>
     <div class="kenh" id="mxhKenh">${nut}</div>
     ${thieu?'<p class="hen">Kênh nào chưa kết nối thì vào app Hoa Vinh City, mục <b>Kết nối mạng xã hội</b> để nối nha.</p>':''}
     <div class="bia"><img id="biaAnh" alt=""><div style="flex:1;min-width:0"><b>🖼 Ảnh bìa</b><small id="biaGhi">Ảnh tự động lấy từ đầu video (có tiêu đề và giá)</small>
@@ -949,12 +951,16 @@ async function veMxh(job){
   let ngayChon = LS.get('ngay_dang_'+job.id, null);
   if(ngayChon && (ngayChon < isoNgay(congNgay(0)) || ngayChon > isoNgay(congNgay(HEN_TOI_DA)))) ngayChon = null;
   const henDangChon = ()=> henNgay(ngayChon, $('#gioDang').value || '19:00');
+  let lich = []; // giờ hẹn của mọi video (của chính người này) còn chờ đăng
+  const lichNgay = v=> lich.filter(d=> d > new Date() && isoNgay(d) === v);
   const capNhatHen = ()=>{
     const ngay = $('#mxhNgay').checked, hen = henDangChon(), iso = isoNgay(hen), qua = hen <= new Date();
     $('#ngayDang').value = iso; box.querySelector('.lich').classList.toggle('tat', ngay);
     $('#ngayNhanh').innerHTML = Array.from({length: HEN_TOI_DA+1}, (_, n)=> n).map(n=>{ const d = congNgay(n), v = isoNgay(d);
-      return `<button data-ng="${v}" class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small></button>`; }).join('');
+      return `<button data-ng="${v}" class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small>${lichNgay(v).length?`<em>🎬 ${lichNgay(v).length} video</em>`:''}</button>`; }).join('');
     $('#ngayNhanh').querySelectorAll('[data-ng]').forEach(b=> b.onclick = ()=> datNgay(b.dataset.ng));
+    const co = lichNgay(iso), el = $('#coLich'); el.hidden = !co.length;
+    if(co.length) el.textContent = `📌 Bạn đang có ${co.length} video lên lịch đăng vào ${hen.toLocaleDateString('vi-VN',{weekday:'long'})}, ngày ${iso.slice(8)}/${iso.slice(5,7)} lúc ${co.map(d=> d.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})).join(', ')}.`;
     $('#mxhHen').classList.toggle('loi', !ngay && qua);
     $('#mxhHen').textContent = ngay ? 'App sẽ đăng ngay khi bạn bấm nút.'
       : qua ? 'Giờ này hôm nay đã qua rồi, bạn chọn giờ trễ hơn hoặc ngày khác nha.'
@@ -962,6 +968,15 @@ async function veMxh(job){
   };
   const datNgay = v=>{ const cuon = $('#ngayNhanh').scrollLeft; ngayChon = v || null; LS.set('ngay_dang_'+job.id, ngayChon); capNhatHen(); $('#ngayNhanh').scrollLeft = cuon; };
   capNhatHen();
+  taiLich = async ()=>{
+    try{
+      const r = await api('da_dang_ds', {tu: congNgay(0).toISOString(), den: congNgay(HEN_TOI_DA+1).toISOString()});
+      if(!box.isConnected || !$('#ngayNhanh')) return;
+      lich = (r.bai||[]).filter(b=> b.kenh.some(k=>['cho','loi'].includes(k.trang_thai))).map(b=> new Date(b.hen_gio)).sort((a,b)=> a-b);
+      const cuon = $('#ngayNhanh').scrollLeft; capNhatHen(); $('#ngayNhanh').scrollLeft = cuon;
+    }catch(e){ /* không tải được thì thôi, vẫn hẹn bình thường */ }
+  };
+  taiLich();
   $('#ngayDang').onchange = ()=>{ const v = $('#ngayDang').value;
     if(v && (v < isoNgay(congNgay(0)) || v > isoNgay(congNgay(HEN_TOI_DA)))){ toast('Bạn chọn từ hôm nay tới '+HEN_TOI_DA+' ngày nữa nha'); return capNhatHen(); }
     datNgay(v); };
@@ -994,7 +1009,7 @@ async function veMxh(job){
         bia: bia==='tu_dong' ? 'tu_dong' : (bia && bia.path) || null, vi_tri: null});
       toast(ngay ? 'Đã gửi, app đang đăng 📤' : 'Đã hẹn đăng lúc ' + fmtHen(new Date(kq.hen_gio)) + ' ✅');
       dsMxh(job);
-      ddLech = ngay ? 0 : Math.round((new Date(hen.getFullYear(), hen.getMonth(), hen.getDate()) - congNgay(0)) / 86400e3); veDaDang();
+      ddLech = ngay ? 0 : Math.round((new Date(hen.getFullYear(), hen.getMonth(), hen.getDate()) - congNgay(0)) / 86400e3); veDaDang(); taiLich();
     }catch(e){ if(!(e instanceof AuthErr)) toast(e.message); }
     b.disabled = false; b.textContent = '📤 Đăng lên đa nền tảng';
   };
@@ -1018,7 +1033,7 @@ async function dsMxh(job){
   }).join('');
   el.querySelectorAll('[data-huy]').forEach(x=> x.onclick = async ()=>{
     if(x.dataset.ok!=='1'){ x.dataset.ok='1'; x.textContent='Bấm lần nữa để huỷ'; return; }
-    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); dsMxh(job); veDaDang(); }catch(e){ toast(e.message); }
+    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); dsMxh(job); veDaDang(); taiLich(); }catch(e){ toast(e.message); }
   });
   if(dang) mxhTimer = setTimeout(()=>dsMxh(job), 20000);
 }
@@ -1058,7 +1073,7 @@ async function veDaDang(){
   }).join('');
   box.querySelectorAll('[data-huy]').forEach(x=> x.onclick = async ()=>{
     if(x.dataset.ok!=='1'){ x.dataset.ok='1'; x.textContent='Bấm lần nữa để huỷ'; return; }
-    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); veDaDang(); }catch(e){ toast(e.message); }
+    try{ await api('huy_dang_mxh', {bai_dang_id: Number(x.dataset.huy)}); toast('Đã huỷ hẹn đăng'); veDaDang(); taiLich(); }catch(e){ toast(e.message); }
   });
   if(conCho) ddTimer = setTimeout(veDaDang, 30000);
 }
