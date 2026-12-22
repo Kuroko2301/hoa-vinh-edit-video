@@ -55,8 +55,8 @@ async function coR2(khoa: string) {
   if (!R2_ACC) return false;
   try { const r = await r2.fetch(urlR2(khoa), { method: "HEAD" }); return r.ok; } catch { return false; }
 }
-// 22/12/2026: hẹn đăng xa hơn 3 ngày → chép sang "hen/" (R2 giữ 35 ngày; "ev/" vẫn tự xoá sau 3 ngày)
-const HEN_TOI_DA = 30;
+// 22/12/2026: hẹn đăng xa hơn 3 ngày → chép sang "hen/" (R2 giữ 10 ngày; "ev/" vẫn tự xoá sau 3 ngày)
+const HEN_TOI_DA = 7; // LUẬT 22/12: đặt lịch trước tối đa 7 ngày
 async function chepR2(tu: string, den: string) {
   const r = await r2.fetch(urlR2(den), { method: "PUT", headers: { "x-amz-copy-source": `/${R2_BUCKET}/${tu.split("/").map(encodeURIComponent).join("/")}` } });
   const t = await r.text(); // S3 có thể trả 200 kèm <Error> trong thân
@@ -410,6 +410,9 @@ Deno.serve(async (req) => {
         if (!b || b.tac_gia_id !== me.id) throw new HttpError(404, "Không tìm thấy bài này.");
         await admin.from("dang_len_kenh").update({ trang_thai: "huy" }).eq("bai_dang_id", b.id).in("trang_thai", ["cho", "loi"]);
         await admin.from("bai_dang").update({ trang_thai: "huy" }).eq("id", b.id);
+        // chưa kênh nào đăng → giữ video trong kho để hẹn lại ngày khác (R2 tự xoá theo hạn), robot không xoá liền
+        const { data: con } = await admin.from("dang_len_kenh").select("id").eq("bai_dang_id", b.id).neq("trang_thai", "huy").limit(1);
+        if (con && !con.length) await admin.from("media").update({ noi_luu: "da_huy" }).eq("bai_dang_id", b.id).in("loai", ["video", "bia"]).eq("noi_luu", "storage");
         return json({ ok: true });
       }
 

@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.ev-tieu-de]
 verify_jwt = false
+
+[functions.don-video-da-dang]
+verify_jwt = false

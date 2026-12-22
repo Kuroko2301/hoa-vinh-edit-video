@@ -776,7 +776,7 @@ function henLuc(gio){ // lần tới của giờ mặc định (hôm nay, đã q
   return d;
 }
 // 22/12/2026 (Di): hẹn theo NGÀY, tối đa HEN_TOI_DA ngày tới (máy chủ cũng chặn theo số này)
-const HEN_TOI_DA = 30;
+const HEN_TOI_DA = 7; // LUẬT 22/12: đặt lịch trước tối đa 7 ngày
 const isoNgay = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const congNgay = n => { const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+n); return d; };
 function henNgay(ngay, gio){ // ngay 'YYYY-MM-DD' (trống = lần tới của giờ đã đặt)
@@ -952,7 +952,7 @@ async function veMxh(job){
   const capNhatHen = ()=>{
     const ngay = $('#mxhNgay').checked, hen = henDangChon(), iso = isoNgay(hen), qua = hen <= new Date();
     $('#ngayDang').value = iso; box.querySelector('.lich').classList.toggle('tat', ngay);
-    $('#ngayNhanh').innerHTML = [0,1,2,3,4,5,6].map(n=>{ const d = congNgay(n), v = isoNgay(d);
+    $('#ngayNhanh').innerHTML = Array.from({length: HEN_TOI_DA+1}, (_, n)=> n).map(n=>{ const d = congNgay(n), v = isoNgay(d);
       return `<button data-ng="${v}" class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small></button>`; }).join('');
     $('#ngayNhanh').querySelectorAll('[data-ng]').forEach(b=> b.onclick = ()=> datNgay(b.dataset.ng));
     $('#mxhHen').classList.toggle('loi', !ngay && qua);
