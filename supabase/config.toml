@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.edit-video]
 verify_jwt = false
+
+[functions.ev-tieu-de]
+verify_jwt = false

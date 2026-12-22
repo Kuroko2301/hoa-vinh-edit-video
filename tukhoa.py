@@ -321,6 +321,14 @@ def title_events(ev, highlights, cfg, W, duration, form_t, info, ass_color, ass_
     end_ms = int(end * 1000)
     bar_h = int(cfg["subtitles"].get("bar_h", 7))
     shown = False
+    ai = "" if tit.get("lines") else cfg.get("_ai_title") or ""
+    if ai:
+        # câu tiêu đề AI: 1 dòng chữ trắng gạch đỏ ngay trên TÊN ĐƯỜNG - QUẬN
+        toks = ai.upper().split()
+        xs, size = lay.row(toks, KEY_FONT, KEY_FILE, int(tit.get("ai_size", 66)), 980)
+        for (x0, w), tk in zip(xs, toks):
+            _key_word(ev, lay, 0.05, end, x0 + w / 2, x0, w, int(tit.get("ai_y", ys[0] - 90)), size, tk, False, bar_h,
+                      float(cfg["subtitles"].get("bar_dy", 0.38)), layer=6)
     for i, txt in enumerate(lines):
         if not txt.strip():
             continue

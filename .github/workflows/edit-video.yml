@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write   # chữ ký để gọi trạm viết tiêu đề AI (aititle.py)
 
 jobs:
   edit:

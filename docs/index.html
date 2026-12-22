@@ -931,6 +931,16 @@ async function veMxh(job){
   $('#gioDang').onchange = ()=>{ LS.set('gio_dang', $('#gioDang').value || '19:00'); capNhatHen(); };
   $('#mxhNgay').onchange = capNhatHen;
   $('#mxhNd').oninput = ()=> LS.set('mxh_nd_'+job.id, $('#mxhNd').value);
+  // 22/12: AI viết sẵn dòng đầu bài đăng (chỉ điền khi ô còn trống, chưa từng gõ gì)
+  if(HV_MODE && LS.get('mxh_nd_'+job.id, null) === null) (async ()=>{
+    try{
+      const tok = await xinHvTok(); if(!tok) return;
+      const r = await fetch(SB_URL + '/functions/v1/ev-tieu-de', {method:'POST',
+        headers:{'Content-Type':'application/json','apikey':SB_KEY,'x-hv-token':tok}, body: JSON.stringify({viec:'lay', job_id: job.id})});
+      const t = r.ok ? await r.json() : {}, o = $('#mxhNd');
+      if(t.bai_dang && o && o.isConnected && !o.value){ o.value = t.bai_dang; LS.set('mxh_nd_'+job.id, t.bai_dang); }
+    }catch(e){ /* không có tiêu đề AI thì để trống như cũ */ }
+  })();
   box.querySelectorAll('[data-k]').forEach(b=> b.onclick = ()=>{ b.classList.toggle('on');
     LS.set('mxh_chon', [...box.querySelectorAll('[data-k].on')].map(x=>Number(x.dataset.k))); });
   $('#mxhDang').onclick = async ()=>{

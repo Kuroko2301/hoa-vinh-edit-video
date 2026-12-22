@@ -46,9 +46,10 @@ DEFAULTS = {
         "outline": "#000000", "y": 560, "duration": 2.0,
         "kinds": ["price", "area", "dims", "floors", "rooms", "district"],
     },
+    # "ai": AI nhìn hình viết tiêu đề (aititle.py), thay cho hook; false = tắt. AI bận thì dùng hook như dưới.
     # hook_mode "auto": dòng giữa là câu hỏi tò mò tự ghép theo mẫu (hooks.py); "strong": điểm mạnh tin đăng
     "title": {
-        "enabled": False, "auto": False, "lines": [], "hook": "", "hook_mode": "strong", "duration": 5.0,
+        "enabled": False, "auto": False, "lines": [], "hook": "", "hook_mode": "strong", "ai": True, "duration": 5.0,
         "until_form": False, "exact_price": False,
         "font": "Be Vietnam Pro Black", "size": 92, "color": "#FFFFFF", "accent": "#FFE000",
         "y": [460, 590, 715],
@@ -1349,6 +1350,14 @@ def _title_hook_stack(ev, words, highlights, title_end, W, tit, rep, cfg, info):
     k2 = (fonts.get("bar_file") or "Mali-BoldItalic.ttf", "Mali")
     yel = ass_color(tit.get("accent", "#FFE600"))
     wh = ass_color(tit.get("color", "#FFFFFF"))
+    ai = "" if tl else cfg.get("_ai_title") or ""
+    if ai:
+        # câu tiêu đề AI: 1 dòng Anton trắng viền đen ngay trên khung giá
+        txt = apply_replace(ass_escape(ai), rep)
+        size = _fit_fs(cfg, ("Anton-Regular.ttf", "Anton"), int(tit.get("ai_size", 120)), txt, W - 100)
+        y = int(tit.get("ai_y", ys[0] - sizes[0] * 0.54 - 30 - size * 0.5))
+        ev(f"Dialogue: 5,{ass_time(0.05)},{ass_time(title_end)},Title,,0,0,0,,{{\\an5\\pos({W // 2},{y})\\fnAnton"
+           f"\\fs{size}\\c{wh}\\bord6\\3c&H00000000&\\shad4\\4c&H00000000&\\4a&H40&\\fad(120,200)}}{txt}")
     box_c = ass_color(tit.get("box_color", "#3CC8F5"))
     bar_c = ass_color(tit.get("bar_color", "#F9B800"))
     blk = "&H00000000&"
@@ -1571,12 +1580,13 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         # dòng giữa = điểm mạnh nhất của căn: ưu tiên tin đăng trong Drive (mặt tiền > tiện ích kế bên
         # như "KẾ BÊN AEON TÂN PHÚ" > hẻm...), rồi lời nói, rồi câu mặc định
         auto_hook = ""
-        if tit.get("hook_mode") == "auto" and not tit.get("hook"):
+        ai_hook = cfg.get("_ai_title") or ""
+        if tit.get("hook_mode") == "auto" and not tit.get("hook") and not ai_hook:
             import hooks
             auto_hook = hooks.pick(words, highlights, cfg.get("_facts") or {}, cfg.get("_hook_seed", ""),
                                    tit.get("hook_templates"), no_price=bool(price))
             info["hook"] = auto_hook
-        hook = (tit.get("hook", "") or auto_hook or top_strong or land or strong or strong_point(words)
+        hook = (ai_hook or tit.get("hook", "") or auto_hook or top_strong or land or strong or strong_point(words)
                 or tit.get("hook_fallback", ""))
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
@@ -2123,6 +2133,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             or "không có"))
     cfg["_facts"] = S.get("facts") or {}
     cfg["_hook_seed"] = os.path.basename(S.get("voice") or "") + "|" + str((S.get("facts") or {}).get("street", ""))
+    import aititle
+    cfg["_ai_title"] = aititle.make(S, cfg, highlights, log)
     info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy, boards)
     if info.get("hook"):
         log(f"Câu hook tự ghép: {info['hook']}")
