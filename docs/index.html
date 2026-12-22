@@ -123,6 +123,15 @@
   .mxh h4{margin:0 0 10px;font-size:16px;color:#BFF0DF}
   .mxh .gio{display:flex;align-items:center;gap:10px;background:#123A31;border:1.5px solid #2E8C74;border-radius:14px;padding:10px 12px;font-weight:700;color:#BFF0DF}
   .mxh .gio input{margin-left:auto;background:#0B1F1A;color:#fff;border:1px solid #2E8C74;border-radius:10px;padding:6px 8px;font-size:16px;width:auto}
+  .mxh .lich{margin-top:10px}
+  .mxh .gio input[type=date]{min-width:150px;min-height:36px;-webkit-appearance:none;appearance:none;color-scheme:dark}
+  .mxh .nhanh{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:none}
+  .mxh .nhanh::-webkit-scrollbar{display:none}
+  .mxh .nhanh button{flex:none;background:#0B1F1A;border:1.5px solid #2B4A42;color:var(--text);border-radius:12px;padding:7px 12px;font-size:14px;line-height:1.25;cursor:pointer;text-align:center}
+  .mxh .nhanh button small{display:block;color:var(--muted);font-size:12px}
+  .mxh .nhanh button.on{border-color:#5BD3AE;background:#15493C}
+  .mxh .lich.tat{opacity:.4;pointer-events:none}
+  .mxh .hen.loi{color:#F3C24B}
   .mxh .kenh{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .mxh .kenh button{flex:1 1 45%;display:flex;align-items:center;gap:8px;background:#0B1F1A;border:1.5px solid #2B4A42;color:var(--text);border-radius:12px;padding:10px;font-size:14px;cursor:pointer;text-align:left}
   .mxh .kenh button.on{border-color:#5BD3AE;background:#15493C}
@@ -766,6 +775,15 @@ function henLuc(gio){ // lần tới của giờ mặc định (hôm nay, đã q
   if(d.getTime() < Date.now() + 2*60e3) d.setDate(d.getDate()+1);
   return d;
 }
+// 22/12/2026 (Di): hẹn theo NGÀY, tối đa HEN_TOI_DA ngày tới (máy chủ cũng chặn theo số này)
+const HEN_TOI_DA = 30;
+const isoNgay = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const congNgay = n => { const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+n); return d; };
+function henNgay(ngay, gio){ // ngay 'YYYY-MM-DD' (trống = lần tới của giờ đã đặt)
+  if(!ngay) return henLuc(gio);
+  const [y,m,d] = ngay.split('-').map(Number), [h,p] = String(gio||'19:00').split(':').map(Number);
+  return new Date(y, m-1, d, h, p, 0, 0);
+}
 const fmtHen = d => d.toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'});
 function nenAnh(f){ // thu ảnh về tối đa 1080x1920, JPEG, cho nhẹ khi gửi mạng xã hội
   return new Promise((res, rej)=>{ const im = new Image(); im.onload = ()=>{
@@ -859,6 +877,8 @@ async function veMxh(job){
   const thieu = Object.keys(MXH_TEN).some(nt=>!theoNT[nt]);
   box.innerHTML = `<h4>📣 Đăng lên mạng xã hội</h4>
     <label class="gio">🕐 Đặt thời gian đăng mặc định <input type="time" id="gioDang" value="${esc(gio)}"></label>
+    <div class="lich"><label class="gio">📅 Ngày đăng <input type="date" id="ngayDang" min="${isoNgay(congNgay(0))}" max="${isoNgay(congNgay(HEN_TOI_DA))}"></label>
+      <div class="nhanh" id="ngayNhanh"></div></div>
     <div class="kenh" id="mxhKenh">${nut}</div>
     ${thieu?'<p class="hen">Kênh nào chưa kết nối thì vào app Hoa Vinh City, mục <b>Kết nối mạng xã hội</b> để nối nha.</p>':''}
     <div class="bia"><img id="biaAnh" alt=""><div style="flex:1;min-width:0"><b>🖼 Ảnh bìa</b><small id="biaGhi">Ảnh tự động lấy từ đầu video (có tiêu đề và giá)</small>
@@ -925,9 +945,26 @@ async function veMxh(job){
     }catch(err){ $('#vtKq').innerHTML = '<small>'+esc(err.message)+'</small>'; }
   };
   $('#vtTim').onclick = timVT; $('#vtQ').onkeydown = e=>{ if(e.key==='Enter') timVT(); };
-  const capNhatHen = ()=>{ const ngay = $('#mxhNgay').checked;
-    $('#mxhHen').textContent = ngay ? 'App sẽ đăng ngay khi bạn bấm nút.' : 'App sẽ tự đăng lúc ' + fmtHen(henLuc($('#gioDang').value)) + ' theo giờ đã đặt.'; };
+  // ----- ngày + giờ hẹn (22/12) -----
+  let ngayChon = LS.get('ngay_dang_'+job.id, null);
+  if(ngayChon && (ngayChon < isoNgay(congNgay(0)) || ngayChon > isoNgay(congNgay(HEN_TOI_DA)))) ngayChon = null;
+  const henDangChon = ()=> henNgay(ngayChon, $('#gioDang').value || '19:00');
+  const capNhatHen = ()=>{
+    const ngay = $('#mxhNgay').checked, hen = henDangChon(), iso = isoNgay(hen), qua = hen <= new Date();
+    $('#ngayDang').value = iso; box.querySelector('.lich').classList.toggle('tat', ngay);
+    $('#ngayNhanh').innerHTML = [0,1,2,3,4,5,6].map(n=>{ const d = congNgay(n), v = isoNgay(d);
+      return `<button data-ng="${v}" class="${v===iso?'on':''}">${n===0?'Hôm nay':n===1?'Ngày mai':d.toLocaleDateString('vi-VN',{weekday:'long'})}<small>${d.toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit'})}</small></button>`; }).join('');
+    $('#ngayNhanh').querySelectorAll('[data-ng]').forEach(b=> b.onclick = ()=> datNgay(b.dataset.ng));
+    $('#mxhHen').classList.toggle('loi', !ngay && qua);
+    $('#mxhHen').textContent = ngay ? 'App sẽ đăng ngay khi bạn bấm nút.'
+      : qua ? 'Giờ này hôm nay đã qua rồi, bạn chọn giờ trễ hơn hoặc ngày khác nha.'
+      : 'App sẽ tự đăng lúc ' + hen.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}) + ', ' + hen.toLocaleDateString('vi-VN',{weekday:'long',day:'2-digit',month:'2-digit'}) + '.';
+  };
+  const datNgay = v=>{ const cuon = $('#ngayNhanh').scrollLeft; ngayChon = v || null; LS.set('ngay_dang_'+job.id, ngayChon); capNhatHen(); $('#ngayNhanh').scrollLeft = cuon; };
   capNhatHen();
+  $('#ngayDang').onchange = ()=>{ const v = $('#ngayDang').value;
+    if(v && (v < isoNgay(congNgay(0)) || v > isoNgay(congNgay(HEN_TOI_DA)))){ toast('Bạn chọn từ hôm nay tới '+HEN_TOI_DA+' ngày nữa nha'); return capNhatHen(); }
+    datNgay(v); };
   $('#gioDang').onchange = ()=>{ LS.set('gio_dang', $('#gioDang').value || '19:00'); capNhatHen(); };
   $('#mxhNgay').onchange = capNhatHen;
   $('#mxhNd').oninput = ()=> LS.set('mxh_nd_'+job.id, $('#mxhNd').value);
@@ -948,14 +985,16 @@ async function veMxh(job){
     const nd = $('#mxhNd').value.trim();
     if(!ids.length) return toast('Chọn ít nhất 1 kênh nha');
     if(!nd) { $('#mxhNd').focus(); return toast('Viết vài dòng nội dung cho bài đăng nha'); }
-    const ngay = $('#mxhNgay').checked, gioD = $('#gioDang').value || '19:00';
+    const ngay = $('#mxhNgay').checked, gioD = $('#gioDang').value || '19:00', hen = henDangChon();
+    if(!ngay && hen <= new Date()){ capNhatHen(); return toast('Giờ này đã qua rồi, bạn chọn giờ hoặc ngày khác nha'); }
     const b = $('#mxhDang'); b.disabled = true; b.textContent = 'Đang gửi…';
     try{
       const kq = await api('dang_mxh', {job_id: job.id, kenh_ids: ids, noi_dung: nd, gio_dang: gioD,
-        hen_gio: ngay ? null : henLuc(gioD).toISOString(),
+        hen_gio: ngay ? null : hen.toISOString(),
         bia: bia==='tu_dong' ? 'tu_dong' : (bia && bia.path) || null, vi_tri: null});
       toast(ngay ? 'Đã gửi, app đang đăng 📤' : 'Đã hẹn đăng lúc ' + fmtHen(new Date(kq.hen_gio)) + ' ✅');
-      dsMxh(job); ddLech = 0; veDaDang();
+      dsMxh(job);
+      ddLech = ngay ? 0 : Math.round((new Date(hen.getFullYear(), hen.getMonth(), hen.getDate()) - congNgay(0)) / 86400e3); veDaDang();
     }catch(e){ if(!(e instanceof AuthErr)) toast(e.message); }
     b.disabled = false; b.textContent = '📤 Đăng lên đa nền tảng';
   };

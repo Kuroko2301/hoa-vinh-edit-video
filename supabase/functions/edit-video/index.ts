@@ -55,6 +55,13 @@ async function coR2(khoa: string) {
   if (!R2_ACC) return false;
   try { const r = await r2.fetch(urlR2(khoa), { method: "HEAD" }); return r.ok; } catch { return false; }
 }
+// 22/12/2026: hẹn đăng xa hơn 3 ngày → chép sang "hen/" (R2 giữ 35 ngày; "ev/" vẫn tự xoá sau 3 ngày)
+const HEN_TOI_DA = 30;
+async function chepR2(tu: string, den: string) {
+  const r = await r2.fetch(urlR2(den), { method: "PUT", headers: { "x-amz-copy-source": `/${R2_BUCKET}/${tu.split("/").map(encodeURIComponent).join("/")}` } });
+  const t = await r.text(); // S3 có thể trả 200 kèm <Error> trong thân
+  return r.ok && !t.includes("<Error>") && await coR2(den);
+}
 const laR2v = (v: any) => typeof v === "string" && v.startsWith("r2:");
 async function moJob(job: any) { // đổi "r2:..." thành link tạm cho trang web
   if (!job || !laR2v(job.video_url)) return job;
@@ -340,15 +347,23 @@ Deno.serve(async (req) => {
         if (hong) throw new HttpError(400, "Có kênh cần kết nối lại trong app Hoa Vinh City (Kết nối mạng xã hội).");
         let hen = body.hen_gio ? Date.parse(String(body.hen_gio)) : Date.now();
         if (!Number.isFinite(hen) || hen < Date.now()) hen = Date.now();
-        // video chỉ giữ 3 ngày trên máy edit → giờ đăng phải trước lúc video bị dọn
+        const gioVN = (t: number) => new Date(t).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+        if (hen > Date.now() + (HEN_TOI_DA + 1) * 86400e3) throw new HttpError(400, `Chỉ hẹn được tối đa ${HEN_TOI_DA} ngày tới thôi nha.`);
+        // kho tạm giữ video 3 ngày → hẹn xa hơn thì chép video sang chỗ giữ lâu (hen/)
         const han = Date.parse(job.created_at) + 3 * 86400e3 - 2 * 3600e3;
-        if (hen > han) throw new HttpError(400, "Video chỉ giữ 3 ngày, bạn chọn giờ đăng sớm hơn " +
-          new Date(han).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) + " nha.");
+        let r2v = laR2v(job.video_url) ? String(job.video_url).slice(3) : "";
+        if (hen > han) {
+          if (!r2v) throw new HttpError(400, "Video cũ này chỉ giữ 3 ngày, bạn chọn giờ đăng sớm hơn " + gioVN(han) + " nha.");
+          const xa = r2v.replace(/^ev\//, "hen/");
+          if (!(await chepR2(r2v, xa))) throw new HttpError(502, "Chưa cất được video để hẹn ngày xa, bạn bấm lại lần nữa nha.");
+          const biaCu = r2v.replace(/\.mp4$/, "-bia.jpg");
+          if (body.bia === "tu_dong" && await coR2(biaCu)) await chepR2(biaCu, xa.replace(/\.mp4$/, "-bia.jpg"));
+          r2v = xa;
+        }
         const henIso = new Date(hen).toISOString();
         const { data: bai, error: be } = await admin.from("bai_dang").insert({ tac_gia_id: me.id, loai: "video", noi_dung: noiDung,
           nguon: "edit_video:" + job.id, trang_thai: "da_hen", hen_gio: henIso, nguoi_duyet_id: me.id }).select("id").single();
         if (be || !bai) throw new HttpError(500, "Không tạo được bài đăng: " + (be?.message || ""));
-        const r2v = laR2v(job.video_url) ? String(job.video_url).slice(3) : "";
         await admin.from("media").insert({ bai_dang_id: bai.id, loai: "video", thu_tu: 0, noi_luu: r2v ? "storage" : "url", duong_dan: r2v ? r2v + "#r2" : job.video_url });
         // ảnh bìa: "tu_dong" = ảnh máy edit xuất sẵn (<job>-bia.jpg); hoặc ảnh anh em tải lên kho dang-bai
         let bia = "";
