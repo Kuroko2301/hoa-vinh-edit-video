@@ -10,6 +10,11 @@ Web edit video dọc tự động, chạy miễn phí:
 - **Skill ZIP** người dùng tải lên được lưu ở `skills/`.
 - Video thành phẩm nằm ở Release `videos`, tự xoá sau 3 ngày.
 
+## Cập nhật 23/12/2026
+
+- Thư viện máy edit lên bản mới nhất: gdown 7.0.1 (tải Google Drive), VieNeu-TTS 3.9.0 + sea-g2p 0.13.0 (sửa giọng),
+  librosa 1.1.0, kaldi-native-fbank 1.24.0, PyYAML 6.0.5. Các thư viện còn lại vốn đã là bản mới nhất.
+
 ## Cập nhật 09/12/2026
 
 - Skill **Video Siêu Ngắn** (không B-roll) và **Video Siêu Ngắn – B-roll** làm giống 2 video mẫu Di gửi:
