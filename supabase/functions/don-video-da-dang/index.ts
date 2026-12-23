@@ -5,6 +5,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 
 const env = (k: string) => (Deno.env.get(k) || "").trim();
+const FB = "https://graph.facebook.com/" + (env("FB_API_VER") || "v27.0"); // 23/12: v21.0 hết hạn 21/01/2027
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
 const GOC = `https://${env("R2_ACCOUNT_ID")}.r2.cloudflarestorage.com/${env("R2_BUCKET") || "hoavinhdangbai"}/`;
 const r2 = new AwsClient({ accessKeyId: env("R2_ACCESS_KEY_ID") || "x", secretAccessKey: env("R2_SECRET_ACCESS_KEY") || "x", service: "s3", region: "auto" });
@@ -20,7 +21,7 @@ async function xoaR2(khoa: string) {
 async function fbDaNhan(l: any) {
   const { data: k } = await db.from("mxh_chia_khoa").select("access_token").eq("kenh_id", l.kenh_id).maybeSingle();
   if (!k?.access_token || !l.ma_bai_tren_kenh) return false;
-  const r = await fetch(`https://graph.facebook.com/v21.0/${l.ma_bai_tren_kenh}?` + new URLSearchParams({ fields: "status", access_token: k.access_token }));
+  const r = await fetch(`${FB}/${l.ma_bai_tren_kenh}?` + new URLSearchParams({ fields: "status", access_token: k.access_token }));
   const s = (await r.json().catch(() => ({})))?.status;
   return s?.video_status === "ready" || s?.processing_phase?.status === "complete";
 }
