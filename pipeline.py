@@ -208,7 +208,9 @@ STRONG_POINTS = [
 
 def strong_point(words):
     """Điểm mạnh nhất của căn, lấy từ lời người review (dòng tiêu đề giữa)."""
-    low = " ".join(w["w"] for w in words).lower()
+    import houseinfo
+    # "cách mặt tiền 30 mét" không phải nhà mặt tiền
+    low = houseinfo.strip_distance(" ".join(w["w"] for w in words).lower())
     for key, label in STRONG_POINTS:
         if label and key in low:
             return label
@@ -2033,16 +2035,15 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if S.get("facts"):
         import houseinfo
         highlights = houseinfo.merge(highlights, S["facts"])
-    if not any(h["kind"] == "strong" for h in highlights) and new_words:
-        # tin đăng không nói loại nhà: lấy theo lời người review ("hẻm ô tô luôn") cho chữ đỏ ở form
+    strong = next((h for h in highlights if h["kind"] == "strong"), None)
+    if new_words and (not strong or strong.get("loai") == "SÁT MẶT TIỀN"):
+        # tin đăng không nói loại nhà / loại hẻm: lấy theo lời người review ("hẻm ô tô luôn") cho chữ đỏ ở form
         import houseinfo
-        low = " ".join(w["w"] for w in new_words).lower()
-        low = re.sub(r"cách (hẻm ô tô|hẻm xe hơi|mặt tiền)[^.?!]{0,30}", " ", low)
-        for pat, label, loai in houseinfo.STRONG:
-            m = re.search(pat, low)
-            if m and "{0}" not in label:
-                highlights.append({"kind": "strong", "t": 0.0, "text": label, "loai": loai, "src": "speech"})
-                break
+        said = houseinfo.house_type(houseinfo.strip_distance(" ".join(w["w"] for w in new_words).lower()))
+        if said and not strong:
+            highlights.append({"kind": "strong", "t": 0.0, "text": said[0], "loai": said[1], "src": "speech"})
+        elif said and said[1].startswith("HẺM"):
+            strong["loai"] = said[1]
     if highlights:
         log("Chữ nhấn: " + ", ".join(h["text"] for h in highlights[:8]))
     ass = os.path.join(tmp, "subs.ass")

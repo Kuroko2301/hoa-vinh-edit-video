@@ -46,6 +46,10 @@ for _w in (x.strip() for x in WARDS.replace("\n", " ").split(",")):
         _WARD_KEYS.setdefault(strip_accents(_w).lower(), set()).add(_w)
 
 
+# tên phường bỏ dấu trùng nhau: chọn theo quận (Tân Quý ở Tân Phú, Tân Quy ở quận 7)
+WARD_BY_DISTRICT = {("tan quy", "tan phu"): "Tân Quý", ("tan quy", "7"): "Tân Quy"}
+
+
 def canon_ward(tokens):
     """Tên phường đúng dấu ở đầu dãy chữ: trả (tên, số chữ dùng) hoặc (None, 0).
     Lấy tên dài nhất khớp (bỏ dấu); tên bỏ dấu trùng 2 phường khác dấu (Tân Thành / Tân Thạnh) thì giữ chữ OCR."""
@@ -66,7 +70,7 @@ def fix_ward(w, district=None):
     toks = w.split()
     name, n = canon_ward(toks)
     if name:
-        return name
+        return WARD_BY_DISTRICT.get((strip_accents(name).lower(), strip_accents(district or "").lower()), name)
     if district and len(toks) > 1:
         dk = strip_accents(district).lower().split()
         while len(toks) > 1 and strip_accents(toks[-1]).lower() in dk[:1]:
@@ -76,18 +80,49 @@ def fix_ward(w, district=None):
 
 # (mẫu tìm, dòng tiêu đề giữa, nhãn loại nhà trong form). Ưu tiên từ trên xuống.
 STRONG = [
-    # "Vài bước chân ra mặt tiền", "sát mặt tiền", "cách mặt tiền 30m": nhà trong hẻm, KHÔNG phải nhà mặt tiền
-    (r"(?:vài bước|bước chân|sát|gần|cách|ra|tới)[^\n]{0,14}?mặt tiền(?! kinh doanh)", "SÁT MẶT TIỀN", "SÁT MẶT TIỀN"),
     (r"mặt tiền kinh doanh|\bmtkd\b", "MẶT TIỀN KINH DOANH", "MẶT TIỀN KD"),
     (r"mặt tiền đường\s*(\d+)\s*m\b", "MẶT TIỀN ĐƯỜNG {0}M", "MẶT TIỀN"),
     (r"lô góc|căn góc|2 mặt tiền|hai mặt tiền", "CĂN GÓC 2 MẶT TIỀN", "CĂN GÓC"),
     (r"mặt tiền|mặt phố", "NHÀ MẶT TIỀN", "MẶT TIỀN"),
     (r"hẻm xe tải|hẻm ô tô tải|xe tải (?:vào|tận|né|tránh)", "HẺM XE TẢI", "HẺM XE TẢI"),
-    (r"hẻm xe hơi|\bhxh\b|hẻm ô tô|ô tô tránh|xe hơi tránh", "HẺM XE HƠI", "HẺM XE HƠI"),
+    # "HXT" = hẻm xe thông / xe tránh / xe tải tuỳ người đăng: ghi "HẺM Ô TÔ" là đúng cho mọi trường hợp
+    (r"hẻm ô tô|\bhxt\b|ô tô tránh", "HẺM Ô TÔ", "HẺM Ô TÔ"),
+    (r"hẻm xe hơi|\bhxh\b|xe hơi tránh", "HẺM XE HƠI", "HẺM XE HƠI"),
     (r"xe hơi ngủ trong nhà|ô tô ngủ trong nhà", "XE HƠI NGỦ TRONG NHÀ", "HẺM XE HƠI"),
     (r"lô đất|đất nền|đất trống", "LÔ ĐẤT ĐẸP", "ĐẤT"),
     (r"dòng tiền|cho thuê", "NHÀ DÒNG TIỀN", "DÒNG TIỀN"),
 ]
+# "25m ra MTKD", "cách MT 25m", "vài bước chân ra mặt tiền", "sát mặt tiền": nói KHOẢNG CÁCH tới mặt tiền,
+# tức nhà trong hẻm chứ KHÔNG phải nhà mặt tiền. Tương tự "cách hẻm ô tô 30m" không phải nhà hẻm ô tô.
+_DIST = r"\d+(?:[.,]\d+)?\s*(?:mét|m)\b"
+_LINK = rf"(?:\s+(?:{_DIST}|ra|tới|đến|đường|trục|ngay|chỉ|khoảng|hơn|gần|tầm|có|vài|mấy|bước|chân|là|cái|con|một))*\s+"
+_NEAR = rf"(?:{_DIST}\s*)?\b(?:vài bước|bước chân|sát|gần|cách|ra|tới){_LINK}"
+NEAR_FRONT = re.compile(rf"{_NEAR}(?:mặt tiền|mặt phố|mtkd|mt)\b(?:\s+kinh doanh)?(?:\s*(?:chỉ|khoảng|hơn|gần|tầm)?\s*{_DIST})?")
+NEAR_ALLEY = re.compile(rf"{_NEAR}(?:hẻm (?:ô tô|xe hơi|xe tải)|hxh|hxt)\b(?:\s*(?:chỉ|khoảng|hơn|gần|tầm)?\s*{_DIST})?")
+
+
+def strip_distance(low):
+    """Bỏ các cụm chỉ khoảng cách tới mặt tiền / hẻm ô tô, còn lại mới là loại nhà thật."""
+    return NEAR_ALLEY.sub(" ", NEAR_FRONT.sub(" ", low))
+
+
+def house_type(low):
+    """(điểm mạnh cho tiêu đề, chữ loại nhà ở form) hoặc None. Nhà gần mặt tiền mà biết loại hẻm thì form ghi
+    loại hẻm ("HẺM Ô TÔ"); không biết hẻm gì mới ghi "SÁT MẶT TIỀN"."""
+    near = False
+    for m in NEAR_FRONT.finditer(low):
+        n = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:mét|m)\b", m.group(0))
+        near = near or not n or _f(n.group(1)) <= 100
+    rest = strip_distance(low)
+    for pat, label, loai in STRONG:
+        m = re.search(pat, rest)
+        if near and not label.startswith(("HẺM", "XE HƠI")):
+            continue
+        if m:
+            return ("SÁT MẶT TIỀN" if near else label.format(*m.groups()).upper()), loai
+    return ("SÁT MẶT TIỀN", "SÁT MẶT TIỀN") if near else None
+
+
 EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), (r"hẻm xe hơi\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe hơi {0}m"),
           (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
           (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô"),
@@ -339,6 +374,22 @@ def _best_spelling(cands):
     return max((c for c, k in zip(cands, keys) if k == best), key=_accents)
 
 
+def _respell(name, text):
+    """OCR đọc tên lúc đủ dấu lúc thiếu ("Dương Van Dương" ở dòng chữ xanh, "DƯƠNG VĂN DƯƠNG" ở dòng tiêu đề):
+    tìm mọi chỗ có tên đó trong tin (bỏ dấu, không kể hoa thường) và lấy bản đủ dấu nhất."""
+    if not name or re.search(r"\d", name):
+        return name
+    plain = strip_accents(text).lower()
+    if len(plain) == len(text):
+        pat = r"\b" + r"[ \t]+".join(re.escape(w) for w in strip_accents(name).lower().split()) + r"\b"
+        for m in re.finditer(pat, plain):
+            got = " ".join(w[:1].upper() + w[1:].lower() for w in text[m.start():m.end()].split())
+            if _accents(got) > _accents(name):
+                name = got
+    # chữ đệm "Văn" (Dương Văn Dương, Lê Văn Sỹ...) hay bị rơi dấu ă
+    return re.sub(r"(?<=\w )Van(?= \w)", "Văn", name)
+
+
 def parse_facts(text):
     """Thông tin căn nhà từ tin đăng: đường, phường, quận, kích thước, diện tích, tầng, phòng ngủ, giá,
     điểm mạnh (dòng tiêu đề giữa), loại nhà (chữ đỏ ở form), điểm cộng."""
@@ -381,7 +432,7 @@ def parse_facts(text):
         st = _best_spelling([a for a in alts if strip_accents(a).lower() == key]) or codes[0]["street"]
         st = " ".join(w[:1].upper() + w[1:] for w in st.split())
     if st:
-        F["street"] = st
+        F["street"] = _respell(st, text)
     di = _district(text)
     if di:
         F["district"] = di
@@ -413,12 +464,9 @@ def parse_facts(text):
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
     if F.get("dims") and back and back > F["dims"][0] and back <= 2 * F["dims"][0]:
         F["dims_back"] = back
-    for pat, label, loai in STRONG:
-        m = re.search(pat, low)
-        if m:
-            F["strong"] = label.format(*m.groups()).upper()
-            F["loai"] = loai
-            break
+    ht = house_type(low)
+    if ht:
+        F["strong"], F["loai"] = ht
     ex = []
     for pat, lab in EXTRAS:
         m = re.search(pat, low)
