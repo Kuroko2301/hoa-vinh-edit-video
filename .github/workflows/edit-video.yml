@@ -1,138 +1,27 @@
 name: Edit video
-
-# Trang web gọi workflow này qua GitHub API (workflow_dispatch).
 run-name: ${{ inputs.job_id }}
-
 on:
   workflow_dispatch:
     inputs:
-      job_id:
-        description: "Mã công việc (trang web tự tạo)"
-        required: true
-      drive_url:
-        description: "Link thư mục Google Drive"
-        required: true
-      builtin:
-        description: "Skill có sẵn (JSON)"
-        default: "[]"
-      skills:
-        description: "Skill ZIP trong thư mục skills/ (JSON)"
-        default: "[]"
-
+      job_id: {required: true}
+      drive_url: {required: true}
+      builtin: {default: "[]"}
+      skills: {default: "[]"}
 permissions:
-  contents: write
-  id-token: write   # chữ ký để gọi trạm viết tiêu đề AI (aititle.py)
-
+  contents: read
+  id-token: write
 jobs:
   edit:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     env:
-      JOB_ID: ${{ inputs.job_id }}
+      JOB: ${{ inputs.job_id }}
       DRIVE_URL: ${{ inputs.drive_url }}
-      BUILTIN: ${{ inputs.builtin }}
-      SKILLS: ${{ inputs.skills }}
-      FONTS_DIR: ${{ github.workspace }}/fonts
-      KEEP_DAYS: "3"
+      MODELS: ${{ inputs.skills }}
     steps:
-      - name: "Chuẩn bị: ẩn link Drive khỏi nhật ký"
-        run: |
+      - run: |
           echo "::add-mask::$DRIVE_URL"
-          python3 -c 'import json,os; [print("::add-mask::"+(x.get("url") or x.get("drive"))) for x in json.loads(os.environ.get("SKILLS") or "[]") if x.get("url") or x.get("drive")]' || true
-
-      - name: "Chuẩn bị: tải code"
-        uses: actions/checkout@v7
-
-      - name: "Chuẩn bị: Python"
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-          cache: pip
-
-      - name: "Chuẩn bị: mô hình AI"
-        id: hfcache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/huggingface
-          key: hf-models-v4-large-v3-turbo-vieneu-clip
-
-      - name: "Chuẩn bị: cài ffmpeg và thư viện"
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg libgl1 libglib2.0-0 tesseract-ocr tesseract-ocr-vie > /dev/null
-          pip install -q -r requirements.txt
-          pip install -q --no-deps vieneu==3.9.0
-
-      - name: "Chuẩn bị: tải mô hình AI lần đầu"
-        if: steps.hfcache.outputs.cache-hit != 'true'
-        run: |
-          python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')"
-          python -c "from faster_whisper import WhisperModel; WhisperModel('large-v3', device='cpu', compute_type='int8')"
-          python -c "from huggingface_hub import hf_hub_download as d; d('Xenova/clip-vit-base-patch32', 'onnx/vision_model_quantized.onnx')" || echo "Chưa tải được mô hình nhìn hình B-roll"
-          python -c "from vieneu import Vieneu; Vieneu()" || echo "Chưa tải được mô hình giọng nói, lần sửa giọng sẽ tự tải"
-
-      - name: "Chuẩn bị: skill đã lưu"
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/hv-skills
-          key: hv-skills-${{ github.run_id }}
-          restore-keys: hv-skills-
-
-      - name: "1. Tải video từ Google Drive"
-        run: python run_job.py download
-
-      - name: "Lưu skill mới vào bộ nhớ đệm"
-        if: hashFiles('work/skills_new') != ''
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/hv-skills
-          key: hv-skills-${{ github.run_id }}
-
-      - name: "2. AI nghe lời nói (Whisper)"
-        run: python run_job.py transcribe
-
-      - name: "3. Cắt khoảng lặng và từ đệm"
-        run: python run_job.py cut
-
-      - name: "4. Che số nhà và ghép cảnh trám"
-        run: python run_job.py broll
-
-      - name: "5. Chỉnh màu, chữ, bản đồ, khung giá, SFX và xuất"
-        run: python run_job.py render
-
-      - name: "6. Lưu video thành phẩm"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_BUCKET: hoavinhdangbai
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: |
-          # Dọn video cũ hơn KEEP_DAYS ngày cho kho gọn nhẹ
-          cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/videos" \
-            --jq ".assets[] | select(.created_at < \"$cutoff\") | .id" | while read -r id; do
-              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" || true
-            done || true
-          # ảnh bìa tự động cho đăng mạng xã hội (khung có tiêu đề + giá ở đầu video)
-          ffmpeg -y -loglevel error -ss 1.5 -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
-          # 19/12/2026: có khoá R2 → cất video vào kho kín Cloudflare R2 (robot đăng xong tự xoá, R2 tự dọn sau 3 ngày)
-          if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
-            EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-            aws s3 cp "work/${JOB_ID}.mp4" "s3://${R2_BUCKET}/ev/${JOB_ID}.mp4" --endpoint-url "$EP" --content-type video/mp4 --only-show-errors
-            if [ -f "work/${JOB_ID}-bia.jpg" ]; then aws s3 cp "work/${JOB_ID}-bia.jpg" "s3://${R2_BUCKET}/ev/${JOB_ID}-bia.jpg" --endpoint-url "$EP" --content-type image/jpeg --only-show-errors || true; fi
-            if [ -f "work/${JOB_ID}-xem.mp4" ]; then aws s3 cp "work/${JOB_ID}-xem.mp4" "s3://${R2_BUCKET}/ev/${JOB_ID}-xem.mp4" --endpoint-url "$EP" --content-type video/mp4 --only-show-errors || true; fi
-            echo "Xong (R2): ${JOB_ID}.mp4"
-            exit 0
-          fi
-          # chưa có khoá R2: lưu ở GitHub Release như cũ
-          gh release view videos >/dev/null 2>&1 || \
-            gh release create videos --title "Video đã edit" --notes "Video do Hoa Vinh Edit Video tạo. Tự xoá sau ${KEEP_DAYS} ngày." --latest=false
-          gh release upload videos "work/${JOB_ID}.mp4" --clobber
-          if [ -f "work/${JOB_ID}-bia.jpg" ]; then gh release upload videos "work/${JOB_ID}-bia.jpg" --clobber || true; fi
-          # bản xem nhanh cho điện thoại (không có cũng không sao, web tự mở bản gốc)
-          if [ -f "work/${JOB_ID}-xem.mp4" ]; then gh release upload videos "work/${JOB_ID}-xem.mp4" --clobber || true; fi
-          echo "Xong: ${JOB_ID}.mp4"
+      - uses: actions/checkout@v7
+      - run: |
+          for u in $DRIVE_URL; do echo "::add-mask::$u"; done; sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-vie >/dev/null
+          pip install -q gdown pillow pillow-heif numpy
+          python thu.py
