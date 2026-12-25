@@ -33,7 +33,8 @@ const chuoi = (v: unknown, n: number) => (v == null ? "" : String(v)).normalize(
 const khongDau = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
-const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest", "groq-chu", "gemini-3.5-flash-lite", "groq-hinh", "gemini-flash-lite-latest"];
+// Groq viết tiếng Việt gượng và hay bịa (thử 25/12) nên đứng sau cả hai bản lite của Gemini
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "groq-hinh", "groq-chu"];
 // Groq dự phòng: "groq-hinh" đọc được hình (gói miễn phí ~7.000 token/phút nên chỉ gửi 2 hình), "groq-chu" viết theo thông số.
 async function goiGroq(payload: any, coHinh: boolean, timeoutMs: number): Promise<any> {
   const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -77,7 +78,7 @@ async function goiAI<T>(payload: any, dat: (o: any) => T | null, models = MODELS
       try {
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
           method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key! },
-          body: JSON.stringify(payload), signal: AbortSignal.timeout(Math.min(con, 30000)),
+          body: JSON.stringify(payload), signal: AbortSignal.timeout(Math.min(con, 25000)),
         });
         if (!r.ok) {
           console.error("[tieu-de]", m, r.status, (await r.text()).slice(0, 160));
@@ -149,7 +150,7 @@ function soat(raw: unknown, max: number, min: number, ctx: { so: Set<string>; ca
   // nhà trong hẻm thì không được gọi là nhà mặt tiền
   if (/ (mat tien|mat pho) /.test(k) && !/ (sat|gan|cach|ra|toi|den) /.test(k) && !/^(nha )?(mat tien|can goc)/.test(ctx.loai)) return "";
   // đường vào, dòng tiền... nhìn hình dễ nhầm: phải có trong tin đăng hoặc lời nói
-  for (const t of ["xe hoi", "o to", "xe tai", "dong tien", "cho thue", "no hau", "can goc", "so hong", "aeon", "metro", "benh vien", "cong vien", "truong hoc", "sieu thi", "ho boi"])
+  for (const t of ["xe hoi", "o to", "xe tai", "dong tien", "cho thue", "no hau", "can goc", "so hong", "aeon", "metro", "benh vien", "cong vien", "truong hoc", "sieu thi", "ho boi", "thang may", "san bay"])
     if (k.includes(" " + t + " ") && !ctx.chu.includes(t) && !(/^(xe hoi|o to)$/.test(t) && /xe hoi|o to/.test(ctx.chu))) return "";
   if (/(?:^|\s)chợ(?:\s|$|[,?!])/i.test(s) && !/chợ/i.test(ctx.goc)) return "";
   // chừa chỗ lắp thang máy thì không được nói là có thang máy
