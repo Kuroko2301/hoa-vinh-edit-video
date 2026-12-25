@@ -124,7 +124,7 @@ def house_type(low):
 
 
 EXTRAS = [(r"hẻm xe tải\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe tải {0}m"), (r"hẻm xe hơi\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm xe hơi {0}m"),
-          (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
+          (r"hẻm\s*(\d+(?:[.,]\d+)?)\s*m\b", "Hẻm {0}m"), (r"(?<!lắp )(?<!lắp đặt )(?<!chỗ )(?<!chờ )(?<!làm )(?<!hộc )thang máy", "Thang máy"), (r"sân thượng", "Sân thượng"), (r"nở hậu", "Nở hậu"),
           (r"sân để xe|sân xe", "Sân để xe"), (r"hồ bơi", "Hồ bơi"), (r"gara|garage", "Gara ô tô"),
           (r"sổ hồng riêng|shr\b", "Sổ hồng riêng"), (r"bê tông cốt thép|\bbtct\b", "BTCT"),
           (r"(\d)\s*wc\b", "{0}WC")]
