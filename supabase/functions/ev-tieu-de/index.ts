@@ -40,7 +40,9 @@ async function goiGroq(payload: any, coHinh: boolean, timeoutMs: number): Promis
     method: "POST", signal: AbortSignal.timeout(timeoutMs),
     headers: { Authorization: "Bearer " + Deno.env.get("GROQ_API_KEY"), "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: coHinh ? "qwen/qwen3.8-27b" : "openai/gpt-oss-120b", max_tokens: coHinh ? 1500 : 3000, temperature: 0.8, response_format: { type: "json_object" },
+      model: coHinh ? "qwen/qwen3.8-27b" : "openai/gpt-oss-120b", temperature: 0.8,
+      // gpt-oss hay hỏng ở chế độ ép JSON của Groq nên để nó viết tự do rồi tự tách JSON
+      ...(coHinh ? { max_tokens: 1500, response_format: { type: "json_object" } } : { max_tokens: 4500, reasoning_effort: "medium" }),
       messages: [
         { role: "system", content: payload.systemInstruction.parts[0].text +
           '\nCHỈ trả về một đối tượng JSON: {"thay":["..."],"dat_nhat":["..."],"tieu_de":[{"cau":"...","dua_vao":"...","diem":8}],"bai_dang":"..."}' },
@@ -68,7 +70,7 @@ async function goiAI<T>(payload: any, dat: (o: any) => T | null, models = MODELS
     let out: any = null;
     if (m.startsWith("groq")) {
       if (!Deno.env.get("GROQ_API_KEY")) continue;
-      try { out = await goiGroq(payload, m === "groq-hinh", Math.min(con, 25000)); }
+      try { out = await goiGroq(payload, m === "groq-hinh", Math.min(con, 30000)); }
       catch (e) { console.error("[tieu-de]", (e as Error).message); loi = "Groq bận"; continue; }
     } else {
       if (hong) continue;
@@ -176,6 +178,11 @@ async function viet(b: any) {
   const quan = khongDau(chuoi(b.quan, 40));
   const cam = (Array.isArray(b.cam) ? b.cam : []).slice(0, 6).map((x: unknown) => khongDau(chuoi(x, 60)).replace(/[^a-z0-9]+/g, " ").trim())
     .filter((x: string) => x.length >= 3 && x !== quan);
+  // tên các con đường khác nhắc trong tin ("300m ra Luỹ Bán Bích") cũng không đưa lên tiêu đề
+  for (const m of tin.matchAll(/(?:^|\s)(?:ra|lên|đường|mặt tiền|MT)\s+(\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+){1,3})/gu)) {
+    const ten = khongDau(m[1]).replace(/[^a-z0-9]+/g, " ").trim();
+    if (ten !== quan && !/^(quan|cong vien|cho|aeon|dam sen|san bay|metro) /.test(ten + " ")) cam.push(ten);
+  }
   const hinh = (Array.isArray(b.hinh) ? b.hinh : []).slice(0, 3).filter((x: unknown) => typeof x === "string" && x.length < 400000);
   if (!hinh.length && !thongSo && !loiNoi && !tin) return json({ loi: "Không có hình hay thông tin nào" }, 400);
 
