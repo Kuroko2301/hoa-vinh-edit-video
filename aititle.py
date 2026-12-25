@@ -1,4 +1,4 @@
-"""AI tự viết tiêu đề thu hút (22/12/2026): gửi 3 khung hình nhỏ + thông số căn nhà cho trạm "ev-tieu-de" (Supabase),
+"""AI tự viết tiêu đề thu hút (22/12/2026): gửi 3 khung hình nhỏ + thông số + mô tả trong tin đăng cho trạm "ev-tieu-de" (Supabase),
 trạm nhờ Gemini / Groq viết tiêu đề và soát lại (không giá, không số nhà, tên đường, số điện thoại).
 
 Mỗi video gọi 1 lần. Lỗi, hết lượt AI hay chạy ngoài GitHub Actions thì trả về None: video vẫn edit bình thường
@@ -91,11 +91,12 @@ def _oidc():
 
 
 def make(S, cfg, highlights, log):
-    """Trả về câu tiêu đề (chữ in hoa, tối đa 28 ký tự) hoặc None."""
+    """Trả về câu tiêu đề (chữ in hoa, tối đa 30 ký tự) hoặc None."""
     tit = cfg.get("title") or {}
     if tit.get("ai") is False:
         return None
     try:
+        from houseinfo import public_text
         token = _oidc()
         if not token:
             log("Tiêu đề AI: không chạy trên máy edit nên bỏ qua")
@@ -112,6 +113,7 @@ def make(S, cfg, highlights, log):
             "hinh": [x for x in (_frame(p, t) for p, t in shots) if x],
             "thong_so": _specs(highlights),
             "thong_so_bai": post_specs(highlights, bool(tit.get("exact_price"))),
+            "tin_dang": public_text(S.get("listing")),
             "loi_noi": " ".join(w["w"].strip() for w in S["new_words"])[:1500],
             "loai": (_last(highlights, "strong") or {}).get("text", ""),
             "quan": re.sub(r"^(Quận|Huyện)\s+", "", district["text"]) if district else "",

@@ -1736,10 +1736,11 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     if info_files:
         files = [f for f in files if f not in info_files]
     voice, vinfo, fillers = classify(files, log, vh, fh)
-    facts = {}
+    facts, listing = {}, ""
     if info_files:
         import houseinfo
-        facts = houseinfo.parse_facts(houseinfo.read_texts(info_files, log))
+        listing = houseinfo.read_texts(info_files, log)
+        facts = houseinfo.parse_facts(listing)
         if facts:
             log("Thông tin căn (từ tin đăng trong Drive): " + houseinfo.describe(facts))
         else:
@@ -1747,7 +1748,8 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     max_min = float(os.environ.get("MAX_VOICE_MINUTES", "15"))
     if vinfo["duration"] > max_min * 60:
         raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
-    _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers, "facts": facts})
+    _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers, "facts": facts,
+                    "listing": listing})
 
 
 def fact_names(facts):

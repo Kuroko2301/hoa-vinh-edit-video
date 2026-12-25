@@ -390,6 +390,24 @@ def _respell(name, text):
     return re.sub(r"(?<=\w )Van(?= \w)", "Văn", name)
 
 
+# dòng nội bộ của môi giới trong tin đăng: liên hệ, hoa hồng, dẫn khách, giá và lịch sử giảm giá, link
+PRIVATE_RE = (r"^\d{1,2}:\d\d\b|(?:\d[\s.\-]?){9,}|https?:|www\.|\.com|facebook|zalo|messenger|\bsdt\b|lien he|hdmg|\bh\s?\d(?:[.,]?\d+)?\s?%"
+              r"|hoa hong|chuyen gia|uvdc|uvcg|dau chu|tro thu|\bteam\b|dan khach|yccc|cap nhat|chi tiet|trang chu|bi kip"
+              r"|tuan 123|\d\s*(?:ty|ti|trieu|tr)\b|x{2,}\s*ty|\bty\.|chao moi|gia chao|giam|send_source|\bgui\b.{0,40}\btruoc\b")
+
+
+def public_text(text, limit=3000):
+    """Phần mô tả căn nhà trong tin đăng, bỏ dòng mã tin (có số nhà), giá và liên hệ: gửi AI viết tiêu đề."""
+    out = []
+    for ln in (text or "").splitlines():
+        ln = re.sub(r"\s+", " ", ln).strip()
+        if len(ln) < 6 or re.search(PRIVATE_RE, strip_accents(ln).lower()) or \
+                re.match(r"\W*\d+(?:[./]\d+)*[A-Z]?\d*\s+.{3,60}?\s\d+(?:[.,]\d+)?\s+\S+\s+\d", ln):
+            continue
+        out.append(ln)
+    return "\n".join(out)[:limit]
+
+
 def parse_facts(text):
     """Thông tin căn nhà từ tin đăng: đường, phường, quận, kích thước, diện tích, tầng, phòng ngủ, giá,
     điểm mạnh (dòng tiêu đề giữa), loại nhà (chữ đỏ ở form), điểm cộng."""
