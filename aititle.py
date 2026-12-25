@@ -91,7 +91,7 @@ def _oidc():
 
 
 def make(S, cfg, highlights, log):
-    """Trả về câu tiêu đề (chữ in hoa, tối đa 30 ký tự) hoặc None."""
+    """Trả về câu tiêu đề (chữ in hoa, tối đa 34 ký tự) hoặc None."""
     tit = cfg.get("title") or {}
     if tit.get("ai") is False:
         return None
