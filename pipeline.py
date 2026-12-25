@@ -1740,7 +1740,7 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     if info_files:
         import houseinfo
         listing = houseinfo.read_texts(info_files, log)
-        facts = houseinfo.parse_facts(listing)
+        facts = houseinfo.parse_facts(listing, log)
         if facts:
             log("Thông tin căn (từ tin đăng trong Drive): " + houseinfo.describe(facts))
         else:

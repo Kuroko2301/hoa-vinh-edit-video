@@ -183,15 +183,32 @@ def read_texts(paths, log=None):
 
 
 # ----------------------------------------------------------- tách ý ----
-def _price(low):
+# dòng tiêu đề của tin ĐTK: "74 Đường S1 99 4 5 20 13 tỷ Tây Thạnh ..." (số nhà, tên đường, các số đo rồi tới giá)
+TITLE_PRICE_RE = r"(?m)^\W*\d[\w./]*[ \t]+[^\W\d_][^\n]*?\d(?:m|m2|m²)?[ \t]+" + NUM + r"\s*(?:tỷ|tỉ|ty|tỳ)(?!\w)"
+
+
+def _price(low, log=None):
+    """Giá trên dòng tiêu đề là giá đang chào, đúng hơn các dòng trong mô tả (có giá cũ, và máy đọc ảnh
+    có thể nhầm số: "Giá mới 13 tỷ" thành 15 tỷ)."""
+    other = _price_body(low)
+    m = re.search(TITLE_PRICE_RE, low)
+    title = _f(m.group(1)) if m else None
+    if title and 0.5 <= title <= 300:
+        if log and other and abs(other - title) > 0.05:
+            log(f"Giá trong ảnh tin không khớp nhau: tiêu đề {_fmt(title)} tỷ, mô tả {_fmt(other)} tỷ. Lấy giá tiêu đề")
+        return round(title, 2)
+    return other
+
+
+def _price_body(low):
     # 1) ngay sau chữ "giá"
-    for m in re.finditer(r"giá[^\d\n]{0,25}" + NUM + r"\s*(?:tỷ|tỉ|ty)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+    for m in re.finditer(r"giá[^\d\n]{0,25}" + NUM + r"\s*(?:tỷ|tỉ|ty|tỳ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
         return _val(m)
     # 2) mọi "N tỷ", bỏ "giảm 1 tỷ", lấy số hay gặp nhất (bằng nhau thì số lớn nhất)
     cands = []
-    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ|tỳ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
         before = low[max(0, m.start() - 18):m.start()]
-        if re.search(r"giảm|bớt|hạ|chênh|lỗ", before):
+        if re.search(r"(?:giảm|bớt|hạ|chênh|lỗ)(?!.*\bcòn\b)", before):
             continue
         cands.append(_val(m))
     if not cands:
@@ -408,14 +425,14 @@ def public_text(text, limit=3000):
     return "\n".join(out)[:limit]
 
 
-def parse_facts(text):
+def parse_facts(text, log=None):
     """Thông tin căn nhà từ tin đăng: đường, phường, quận, kích thước, diện tích, tầng, phòng ngủ, giá,
     điểm mạnh (dòng tiêu đề giữa), loại nhà (chữ đỏ ở form), điểm cộng."""
     if not text or not text.strip():
         return {}
     low = text.lower()
     F = {}
-    p = _price(low)
+    p = _price(low, log)
     if p:
         F["price"] = p
     d = _dims(low)
