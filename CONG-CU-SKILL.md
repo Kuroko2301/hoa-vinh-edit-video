@@ -11,9 +11,10 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 | Màu | `grade` | `preset`: `mat_sang` (EVA), `trong_treo`, `natural`, `sang_trong`, `dien_anh`; hoặc `filter` ffmpeg riêng |
 | Tiêu đề mở đầu | `title` | `style`: `tu_khoa` (TÊN ĐƯỜNG - QUẬN đỏ gạch chân / thông số chữ tròn trắng / 7.X TỶ đỏ), `sieu_ngan` (📍 đường • quận / câu to vàng / kích thước • tầng • giá), `hook_stack` (Vườn Lài), mặc định 3 dòng; `ai`: AI nhìn hình tự viết tiêu đề (mặc định bật, `false` = tắt; skill có `lines` cố định thì giữ `lines`); `hook_mode` (khi AI bận): `auto` (máy ghép câu hỏi tò mò), `strong` (điểm mạnh tin đăng); `until_form`, `exact_price`, `sizes`, `y`, `fonts` |
 | Chữ nhấn | `emphasis` | `style`: `board` (nhãn nhỏ + chữ to Anton, kiểu Claude edit), `sticker` (Vườn Lài), mặc định (chữ vàng pop) |
-| Thẻ motion | `mograph` | `kinds`: `mg_route` (cách mặt tiền / hẻm N m), `mg_dims` (lô đất ngang x dài, nở hậu, m²), `mg_floors` (ngôi nhà từng tầng), `mg_price` (CHỦ CHÀO giá); `y`, `accent`, `bg` |
+| Thẻ motion | `mograph` | `kinds`: `mg_route` (cách mặt tiền / hẻm N m), `mg_dims` (lô đất ngang x dài, nở hậu, m²), `mg_floors` (ngôi nhà từng tầng), `mg_price` (CHỦ CHÀO giá); `y`, `accent`, `bg`; `animate`: thẻ chuyển động bằng HyperFrames (mặc định bật, `false` = thẻ tĩnh) |
 | Phụ đề | `subtitles` | `style`: `tu_khoa` (chữ 2 tầng: chữ nhỏ có chân + TỪ KHOÁ to nghiêng gạch chân, đỏ cho số/giá/điểm mạnh, trắng cho phần khác; `keywords` thêm từ khoá riêng, `y`, `y_title`, `size`, `lead_size`); mặc định: `font`, `size`, `y`, `words_per_line`, `highlight` (màu chữ đang nói), `uppercase` |
 | Cảnh trám (B-roll) | `broll` | `mode`: `full` (toàn khung) / `card` (thẻ ngang, nền mờ); `placement`: `smart`; `match` (máy nhìn hình, chèn đúng lúc người nói nhắc tới cảnh đó), `min`, `max`, `length`, `start` |
+| Chuyển cảnh vào / ra cảnh trám | `broll.transition` | `enabled` (mặc định bật, `false` = cắt thẳng), `duration` (giây, 0.3), `names`: các kiểu dùng lần lượt, mặc định `WhipPan` (lia nhanh), `CrossZoom` (zoom xuyên), `LensPush` (đẩy ống kính). Hơn 400 kiểu khác xem ở gl-transitions.com, ghi đúng tên |
 | Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay) |
 | Khung giá / thẻ thông số / bản đồ | `price_box`, `spec_card`, `map` | bật `enabled` |
 | Logo | `logo` | `file`, `width`, `y`, `opacity` |

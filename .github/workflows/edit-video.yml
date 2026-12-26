@@ -63,6 +63,12 @@ jobs:
           pip install -q -r requirements.txt
           pip install -q --no-deps vieneu==3.9.0
 
+      - name: "Chuẩn bị: chuyển cảnh và chữ động"
+        # gl-transitions + HyperFrames; cài hỏng thì video vẫn ra với kiểu cắt thẳng, thẻ tĩnh (motion.py)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: npm ci --prefix motion --no-audit --no-fund --loglevel=error
+
       - name: "Chuẩn bị: tải mô hình AI lần đầu"
         if: steps.hfcache.outputs.cache-hit != 'true'
         run: |

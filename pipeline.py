@@ -58,7 +58,9 @@ DEFAULTS = {
     # placement "smart": rải đều trong khoảng trước form, mỗi cảnh bắt đầu đúng đầu 1 từ đang nói
     "broll": {"enabled": True, "start": 3.0, "every": 6.0, "length": 2.5, "fill_length": 3.5,
               "mode": "full", "placement": "smart", "min_gap": 0.6, "form_gap": 0.35, "max": 12,
-              "skip_start": 0.3, "card": {"y": 790, "height": 810, "bg_blur": 10, "bg_dim": 0.04}},
+              "skip_start": 0.3, "card": {"y": 790, "height": 810, "bg_blur": 10, "bg_dim": 0.04},
+              # chuyển cảnh vào / ra cảnh trám (motion.py, gl-transitions); tên kiểu xem gl-transitions.com
+              "transition": {"enabled": True, "duration": 0.3, "names": ["WhipPan", "CrossZoom", "LensPush"]}},
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
     # Chữ tên thương hiệu mờ ngang ngực (kiểu "Từ khoá đỏ")
     "watermark": {"enabled": False, "text": "", "y": 1460, "size": 46, "opacity": 0.75, "color": "#E8232B"},
@@ -76,7 +78,8 @@ DEFAULTS = {
     # Thẻ motion kiểu bản Claude edit (mograph.py): cách mặt tiền N mét, kết cấu nhà, lô đất, giá chủ chào
     "mograph": {"enabled": False, "y": 190, "width": 940, "height": 380, "duration": 2.8, "accent": "#FFD400",
                 "bg": "#2B2716", "bg_alpha": 232, "price_label": "CHỦ CHÀO",
-                "kinds": ["mg_route", "mg_floors", "mg_dims", "mg_price"]},
+                "kinds": ["mg_route", "mg_floors", "mg_dims", "mg_price"],
+                "animate": True},   # thẻ chuyển động (motion.py, HyperFrames); False = thẻ tĩnh
     # Sửa giọng khi nói sai thông số so với tin đăng (voice.py, VieNeu-TTS nhái giọng từ chính video)
     "voice_fix": {"enabled": False, "kinds": ["price", "floors", "rooms", "width", "length", "area"],
                   "price_style": "short", "max_fixes": 5, "ref_sec": 7.8, "cover": True, "tries": 5},
@@ -494,6 +497,28 @@ def card_image_filter(inp, out, CW, CH, fps, L):
     return (cover_filter(inp, out + "f", None, CW, CH, fps) + ";"
             f"[{out}f]scale={CW * 2}:{CH * 2},zoompan=z='1+0.06*on/{frames}':d=1:s={CW}x{CH}:fps={fps},"
             f"trim=duration={L:.2f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[{out}]")
+
+
+def broll_source(j, o, inp, out, cfg, W, H, FPS):
+    """(input ffmpeg, bộ lọc) đưa cảnh trám o về đúng khung (toàn khung hoặc thẻ), chưa đặt giờ."""
+    f, fi, _, L, off = o
+    cg = card_geom(cfg)
+    if fi["kind"] == "image":
+        return (["-loop", "1", "-t", f"{L:.2f}", "-i", f],
+                card_image_filter(inp, out, cg[2], cg[3], FPS, L) if cg else image_filter(inp, out, f, W, H, FPS, L))
+    off = off % max(0.01, fi["duration"] - L) if fi["duration"] > L else 0
+    return (["-ss", f"{off:.2f}", "-t", f"{L:.2f}", "-i", f],
+            cover_filter(inp, f"p{j}", fi["video"], cg[2], cg[3], FPS) + f";[p{j}]trim=duration={L:.2f}[{out}]" if cg
+            else fit_filter(inp, f"p{j}", fi["video"], W, H, FPS) + f";[p{j}]trim=duration={L:.2f}[{out}]")
+
+
+def card_bg_filter(inp, out, cfg, W, H):
+    """Nền khi hiện thẻ B-roll: chính video người nói, làm mờ + tối nhẹ."""
+    cd = cfg["broll"].get("card") or {}
+    bb = max(1, int(cd.get("bg_blur", 10)))
+    dim = float(cd.get("bg_dim", 0.04))
+    return (f"[{inp}]scale={W // 4}:{H // 4},boxblur={bb}:2,"
+            f"eq=brightness={-dim:.3f},scale={W}:{H},setsar=1[{out}]")
 
 
 def plan_broll(words, new_dur, form_t, fillers, bl, log=print, force=None):
@@ -2025,6 +2050,20 @@ def stage_broll(workdir, log):
                     overlays = plan_broll(S["new_words"], new_dur, form_t, fillers, bl, log, force)
             log(f"Chèn {len(overlays)} cảnh trám vào video: " +
                 ", ".join(f"{os.path.basename(o[0])} {o[2]:.1f}–{o[2] + o[3]:.1f}s" for o in overlays))
+    if overlays:
+        import motion
+        cg = card_geom(cfg)
+
+        def nen(inp, out):
+            if not cg:
+                return f"[{inp}]null[{out}]"
+            return card_bg_filter(inp, out + "b", cfg, W, H) + \
+                f";[{out}b]crop={cg[2]}:{cg[3]}:{cg[0]}:{cg[1]}[{out}]"
+        cover = [(a, b) for a, b, _, _ in S.get("voice_fixes") or []] \
+            if (cfg.get("voice_fix") or {}).get("cover", True) else []
+        overlays = motion.chuyen_canh(base, overlays, cfg,
+                                      lambda j, i, o_: broll_source(j, overlays[j], i, o_, cfg, W, H, FPS),
+                                      nen, tmp, log, cover)
     S.update(base=base, overlays=overlays)
     _save(workdir, S)
 
@@ -2125,8 +2164,13 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         emp_on = cfg["emphasis"].get("enabled") and cfg["emphasis"].get("style") == "board"
         pts = [p for p in pts if p["kind"].startswith("mg_") or emp_on]
         boards = mograph.schedule(pts, title_end, form_t, new_dur, mgc, cfg["emphasis"], blocked)
+        import motion
+        dong = motion.the_dong(boards, highlights, S.get("facts") or {}, cfg, tmp, fdirs, log)
         for j, it in enumerate(boards):
             if not it["kind"].startswith("mg_"):
+                continue
+            if j in dong:
+                cards.append((it["t0"], it["t1"], "", "mg", dong[j]))
                 continue
             png = os.path.join(tmp, f"mg{j}.png")
             if mograph.draw_card(it, highlights, S.get("facts") or {}, cfg, png, fdirs):
@@ -2149,26 +2193,16 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     cg = card_geom(cfg)
     if cg and overlays:
         # nền khi hiện thẻ B-roll: chính video người nói, làm mờ + tối nhẹ
-        cd = cfg["broll"].get("card") or {}
-        bb = max(1, int(cd.get("bg_blur", 10)))
-        dim = float(cd.get("bg_dim", 0.04))
         en = "+".join(f"between(t,{t0:.3f},{t0 + L:.3f})" for _, _, t0, L, _ in overlays)
-        fg.append(f"[b0]split[b0m][b0c];[b0c]scale={W // 4}:{H // 4},boxblur={bb}:2,"
-                  f"eq=brightness={-dim:.3f},scale={W}:{H},setsar=1[b0bl]")
+        fg.append("[b0]split[b0m][b0c];" + card_bg_filter("b0c", "b0bl", cfg, W, H))
         fg.append(f"[b0m][b0bl]overlay=0:0:enable='{en}'[b0x]")
         cur = "b0x"
-    for j, (f, fi, t0, L, off) in enumerate(overlays):
-        if fi["kind"] == "image":
-            ins += ["-loop", "1", "-t", f"{L:.2f}", "-i", f]
-            fg.append(card_image_filter(f"{idx}:v", f"q{j}", cg[2], cg[3], FPS, L) if cg
-                      else image_filter(f"{idx}:v", f"q{j}", f, W, H, FPS, L))
-            fg.append(f"[q{j}]setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
-        else:
-            off = off % max(0.01, fi["duration"] - L) if fi["duration"] > L else 0
-            ins += ["-ss", f"{off:.2f}", "-t", f"{L:.2f}", "-i", f]
-            fg.append(cover_filter(f"{idx}:v", f"p{j}", fi["video"], cg[2], cg[3], FPS) if cg
-                      else fit_filter(f"{idx}:v", f"p{j}", fi["video"], W, H, FPS))
-            fg.append(f"[p{j}]trim=duration={L:.2f},setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
+    for j, ov in enumerate(overlays):
+        t0, L = ov[2], ov[3]
+        src, flt = broll_source(j, ov, f"{idx}:v", f"q{j}", cfg, W, H, FPS)
+        ins += src
+        fg.append(flt)
+        fg.append(f"[q{j}]setpts=PTS-STARTPTS+{t0:.3f}/TB[o{j}]")
         pos = f"{cg[0]}:{cg[1]}" if cg else "0:0"
         fg.append(f"[{cur}][o{j}]overlay={pos}:enable='between(t,{t0:.3f},{t0 + L:.3f})':eof_action=pass[c{j}]")
         cur = f"c{j}"
@@ -2196,6 +2230,15 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                       f":eof_action=pass[cm{j}]")
             cur = f"cm{j}"
             idx += 1
+        if kind == "mg" and extra:   # thẻ chữ động: chuyển động đã có sẵn trong khung hình
+            ins += ["-framerate", str(extra["fps"]), "-start_number", str(extra["start"]),
+                    "-t", f"{extra['n'] / extra['fps']:.4f}", "-i", extra["mau"]]
+            fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB[cd{j}]")
+            fg.append(f"[{cur}][cd{j}]overlay=0:{extra['y']}:enable='between(t,{t0:.3f},{t1:.3f})'"
+                      f":eof_action=pass[cc{j}]")
+            cur = f"cc{j}"
+            idx += 1
+            continue
         ins += ["-loop", "1", "-t", f"{L:.3f}", "-i", png]
         fade_in = 0.2 if kind == "spec" and extra else 0.3
         fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,"

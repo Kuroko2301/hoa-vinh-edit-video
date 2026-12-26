@@ -211,9 +211,57 @@ def _txt(d, xy, text, font, fill, stroke=4, anchor="mm", sfill=(0, 0, 0, 255)):
     d.text(xy, text, font=font, fill=fill, anchor=anchor, stroke_width=stroke, stroke_fill=sfill)
 
 
+def card_data(item, highlights, facts, cfg):
+    """Nội dung 1 thẻ motion (dùng chung cho thẻ tĩnh ở dưới và thẻ động ở motion.py). None nếu thiếu số liệu."""
+    k = item["kind"]
+    if k == "mg_price":
+        pr = last_of(highlights, "price")
+        if not pr:
+            return None
+        return {"label": (cfg.get("mograph") or {}).get("price_label", "CHỦ CHÀO"),
+                "value": f"{_fmt(pr['value'])} TY" if pr.get("value") else pr["text"].upper()}
+    if k == "mg_floors":
+        fl = last_of(highlights, "floors")
+        struct = (fl.get("structure") if fl else None) or facts.get("structure") or ""
+        parts = [p.strip() for p in struct.split("•") if p.strip()] or ([fl["text"]] if fl else [])
+        if not parts:
+            return None
+        parts = [("1 LỬNG" if p.upper() == "LỬNG" else p.upper()) for p in parts]
+        levels = []
+        for p in parts:
+            m = re.match(r"(\d+)\s*(TRỆT|LỬNG|LẦU)", p)
+            if m and m.group(2) == "LẦU":
+                levels += [f"LẦU {i + 1}" for i in range(int(m.group(1)))]
+            elif m:
+                levels.append(m.group(2))
+            else:
+                levels.append(p)
+        rooms = last_of(highlights, "rooms")
+        return {"levels": levels[:5], "lines": parts if len(parts) <= 3 else [" • ".join(parts)],
+                "rooms": rooms["text"].upper() if rooms else ""}
+    if k == "mg_dims":
+        dims = facts.get("dims")
+        area = _fact(highlights, "area").replace(" m²", "m²")
+        if not (dims or area):
+            return None
+        return {"area": area, "width": _fmt(dims[0]) if dims else "", "length": _fmt(dims[1]) if dims else "",
+                "back": _fmt(facts["dims_back"]) if dims and facts.get("dims_back") else "",
+                "flare": (facts["dims_back"] - dims[0]) / max(dims[0], 0.1)
+                if dims and facts.get("dims_back") else 0}
+    if k == "mg_route":
+        st = re.sub(r"^(Đường|Phố)\s+", "", _fact(highlights, "street")).upper()
+        what = item.get("what", "mặt tiền").upper()
+        return {"label": (what + (" " + st if st and what == "MẶT TIỀN" else "")).strip(),
+                "value": f"CHỈ {item.get('n', '')}m"}
+    return None
+
+
 def draw_card(item, highlights, facts, cfg, path, dirs):
     """Vẽ 1 thẻ motion ra PNG trong suốt cỡ khung. Trả về True nếu vẽ được."""
     from PIL import ImageDraw
+    c = card_data(item, highlights, facts, cfg)
+    if not c:
+        return False
     mc = cfg.get("mograph") or {}
     W, H = cfg["output"]["width"], cfg["output"]["height"]
     bw, bh = int(mc.get("width", 940)), int(mc.get("height", 380))
@@ -224,30 +272,12 @@ def draw_card(item, highlights, facts, cfg, path, dirs):
     k = item["kind"]
     cx, cy = x0 + bw // 2, y0 + bh // 2
     if k == "mg_price":
-        pr = last_of(highlights, "price")
-        if not pr:
-            return False
-        val = f"{_fmt(pr['value'])} TY" if pr.get("value") else pr["text"].upper()
-        _txt(d, (cx, y0 + 70), mc.get("price_label", "CHỦ CHÀO"), _bvp(dirs, 52), wh, 3)
+        val = c["value"]
+        _txt(d, (cx, y0 + 70), c["label"], _bvp(dirs, 52), wh, 3)
         _txt(d, (cx, cy + 40), val, _fit(_anton, dirs, val, 200, bw - 80), yel, 6)
     elif k == "mg_floors":
-        fl = last_of(highlights, "floors")
-        struct = (fl.get("structure") if fl else None) or facts.get("structure") or ""
-        parts = [p.strip() for p in struct.split("•") if p.strip()] or ([fl["text"]] if fl else [])
-        if not parts:
-            return False
-        parts = [("1 LỬNG" if p.upper() == "LỬNG" else p.upper()) for p in parts]
         # ngôi nhà: mỗi tầng 1 ô, mái đỏ
-        levels = []
-        for p in parts:
-            m = re.match(r"(\d+)\s*(TRỆT|LỬNG|LẦU)", p)
-            if m and m.group(2) == "LẦU":
-                levels += [f"LẦU {i + 1}" for i in range(int(m.group(1)))]
-            elif m:
-                levels.append(m.group(2))
-            else:
-                levels.append(p)
-        levels = levels[:5]
+        levels, lines = c["levels"], c["lines"]
         hx0, hx1 = x0 + 50, x0 + 330
         fh = min(70, int((bh - 150) / max(1, len(levels))))
         base_y = y0 + bh - 40
@@ -262,25 +292,21 @@ def draw_card(item, highlights, facts, cfg, path, dirs):
         top = base_y - len(levels) * fh + 6
         d.polygon([(hx0 - 22, top), ((hx0 + hx1) // 2, top - 80), (hx1 + 22, top)], fill=(225, 40, 40, 255),
                   outline=(255, 255, 255, 255))
-        lines = parts if len(parts) <= 3 else [" • ".join(parts)]
         tx = (hx1 + x0 + bw) // 2 + 10
         big = _fit(_anton, dirs, max(lines, key=len), 120, x0 + bw - hx1 - 70)
-        rooms = last_of(highlights, "rooms")
+        rooms = c["rooms"]
         n = len(lines)
         lh = int(big.size * 1.05)
         y = cy - (lh * n) // 2 + lh // 2 - (24 if rooms else 0)
         for i, ln in enumerate(lines):
             _txt(d, (tx, y + i * lh), ln, big, yel if i == 0 else wh, 5)
         if rooms:
-            _txt(d, (tx, y + n * lh - lh // 2 + 34), rooms["text"].upper(), _bvp(dirs, 40), wh, 3)
+            _txt(d, (tx, y + n * lh - lh // 2 + 34), rooms, _bvp(dirs, 40), wh, 3)
     elif k == "mg_dims":
-        dims = facts.get("dims")
-        area = _fact(highlights, "area").replace(" m²", "m²")
-        if not (dims or area):
-            return False
+        area = c["area"]
         rx0, ry0, rx1, ry1 = x0 + 150, y0 + 95, x0 + bw - 170, y0 + bh - 85
-        if dims and facts.get("dims_back"):   # nở hậu: hình thang, cạnh sau rộng hơn
-            k_ = (facts["dims_back"] - dims[0]) / max(dims[0], 0.1) * (ry1 - ry0) / 2
+        if c["back"]:   # nở hậu: hình thang, cạnh sau rộng hơn
+            k_ = c["flare"] * (ry1 - ry0) / 2
             poly = [(rx0, ry0), (rx1, ry0 - k_), (rx1, ry1 + k_), (rx0, ry1)]
         else:
             poly = [(rx0, ry0), (rx1, ry0), (rx1, ry1), (rx0, ry1)]
@@ -288,21 +314,19 @@ def draw_card(item, highlights, facts, cfg, path, dirs):
         _txt(d, ((rx0 + rx1) // 2, (ry0 + ry1) // 2), area or "", _fit(_anton, dirs, area or "0", 130, rx1 - rx0 - 40),
              wh, 5)
         f2 = _bvp(dirs, 36)
-        if dims:
-            _txt(d, ((rx0 + rx1) // 2, ry0 - 38), f"DÀI {_fmt(dims[1])}m", f2, yel, 3)
+        if c["width"]:
+            _txt(d, ((rx0 + rx1) // 2, ry0 - 38), f"DÀI {c['length']}m", f2, yel, 3)
             # ngang: chữ dọc bên trái
             from PIL import Image
-            lab = f"NGANG {_fmt(dims[0])}m"
+            lab = f"NGANG {c['width']}m"
             tmp = Image.new("RGBA", (int(f2.getlength(lab)) + 20, 60), (0, 0, 0, 0))
             _txt(ImageDraw.Draw(tmp), (tmp.width // 2, 30), lab, f2, yel, 3)
             tmp = tmp.rotate(90, expand=True)
             img.alpha_composite(tmp, (rx0 - 70, int((ry0 + ry1) / 2 - tmp.height / 2)))
-            if facts.get("dims_back"):
+            if c["back"]:
                 _txt(d, (x0 + bw - 90, cy), "NỞ HẬU", _bvp(dirs, 30), wh, 3)
-                _txt(d, (x0 + bw - 90, cy + 40), f"{_fmt(facts['dims_back'])}m", _bvp(dirs, 40), yel, 3)
+                _txt(d, (x0 + bw - 90, cy + 40), f"{c['back']}m", _bvp(dirs, 40), yel, 3)
     elif k == "mg_route":
-        st = _fact(highlights, "street")
-        st = re.sub(r"^(Đường|Phố)\s+", "", st).upper()
         # lưới mờ
         for gx in range(x0 + 40, x0 + bw - 20, 70):
             d.line([(gx, y0 + 20), (gx, y0 + bh - 20)], fill=(255, 255, 255, 40), width=2)
@@ -310,15 +334,14 @@ def draw_card(item, highlights, facts, cfg, path, dirs):
             d.line([(x0 + 20, gy), (x0 + bw - 20, gy)], fill=(255, 255, 255, 40), width=2)
         road_y = y0 + bh - 95
         d.line([(x0 + 30, road_y), (x0 + bw - 30, road_y)], fill=yel, width=22)
-        what = item.get("what", "mặt tiền").upper()
-        lab = (what + (" " + st if st and what == "MẶT TIỀN" else "")).strip()
+        lab = c["label"]
         _txt(d, (x0 + 60, road_y + 46), lab, _fit(_bvp, dirs, lab, 34, bw - 120), wh, 3, anchor="lm")
         hx = x0 + bw - 230
         d.line([(hx, road_y), (hx, y0 + 120)], fill=wh, width=14)
         # nhà ở đầu hẻm
         d.rectangle([hx - 34, y0 + 70, hx + 34, y0 + 122], fill=wh, outline=(30, 30, 30, 255), width=3)
         d.polygon([(hx - 46, y0 + 72), (hx, y0 + 34), (hx + 46, y0 + 72)], fill=(225, 40, 40, 255))
-        txt = f"CHỈ {item.get('n', '')}m"
+        txt = c["value"]
         _txt(d, (x0 + 60, y0 + 140), txt, _fit(_anton, dirs, txt, 140, bw - 380), yel, 6, anchor="lm")
     else:
         return False

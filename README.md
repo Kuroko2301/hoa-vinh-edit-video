@@ -10,6 +10,13 @@ Web edit video dọc tự động, chạy miễn phí:
 - **Skill ZIP** người dùng tải lên được lưu ở `skills/`.
 - Video thành phẩm nằm ở Release `videos`, tự xoá sau 3 ngày.
 
+## Cập nhật 26/12/2026
+
+- **Chuyển cảnh** vào / ra cảnh trám bằng [gl-transitions](https://github.com/gl-transitions/gl-transitions) (MIT),
+  **thẻ chữ động** (giá, kết cấu, lô đất, cách mặt tiền) bằng [HyperFrames](https://github.com/heygen-com/hyperframes)
+  (Apache-2.0). Code ở `motion.py` + thư mục `motion/`, chạy bằng Chrome có sẵn trên máy GitHub.
+  Phần này lỗi thì video vẫn ra với kiểu cắt thẳng và thẻ tĩnh. Cách chỉnh, tắt: xem `CONG-CU-SKILL.md`.
+
 ## Cập nhật 23/12/2026
 
 - Thư viện máy edit lên bản mới nhất: gdown 7.0.1 (tải Google Drive), VieNeu-TTS 3.9.0 + sea-g2p 0.13.0 (sửa giọng),

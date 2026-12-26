@@ -1,0 +1,135 @@
+<!doctype html>
+<!-- Thẻ chữ động của Edit Video, dựng khung hình bằng HyperFrames (Apache-2.0).
+     motion.py chép tệp này + du-lieu.js + font vào thư mục tạm rồi gọi "hyperframes render".
+     Mỗi khung vẽ lại hoàn toàn theo giờ t (sự kiện hf-seek), nên bố cục khớp thẻ tĩnh trong mograph.py. -->
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "HV Anton"; src: url("anton.ttf"); }
+@font-face { font-family: "HV Be Vietnam"; src: url("bevietnam.ttf"); }
+html, body { margin: 0; background: transparent; overflow: hidden; }
+svg { display: block; position: absolute; left: 0; top: 0; }
+.a { font-family: "HV Anton"; }
+.b { font-family: "HV Be Vietnam"; }
+text { paint-order: stroke; stroke: #000; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="root" data-start="0" data-width="1080" data-height="500" data-duration="1"></div>
+<script src="du-lieu.js"></script>
+<script>
+const { W, H, le, bw, bh, accent, bg, the } = window.DU_LIEU;
+const root = document.getElementById("root");
+root.dataset.width = W;
+root.dataset.height = H;
+root.dataset.duration = the.reduce((s, x) => Math.max(s, x.s + x.L), 0);
+const x0 = (W - bw) / 2, y0 = le, cx = x0 + bw / 2, cy = y0 + bh / 2;
+
+const kep = (v) => Math.max(0, Math.min(1, v));
+const doan = (t, a, d) => kep((t - a) / d);
+const em = (p) => 1 - Math.pow(1 - p, 3);
+const nay = (p) => 1 + 2.4 * Math.pow(p - 1, 3) + 1.4 * Math.pow(p - 1, 2);   // vượt nhẹ rồi về chỗ
+const sach = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+const do_ = document.createElement("canvas").getContext("2d");
+function co(chu, lop, size, max) {
+  do_.font = `100px "${lop === "a" ? "HV Anton" : "HV Be Vietnam"}"`;
+  return Math.max(20, Math.min(size, (max / Math.max(1, do_.measureText(chu).width)) * 100));
+}
+/** Chữ canh giữa theo chiều dọc; k = phóng, o = độ rõ. */
+function chu(x, y, s, lop, size, mau, vien, { neo = "middle", k = 1, o = 1, xoay = 0 } = {}) {
+  return `<text class="${lop}" text-anchor="${neo}" font-size="${size}" fill="${mau}" stroke-width="${vien * 2}" opacity="${o}"
+    transform="translate(${x} ${y}) rotate(${xoay}) scale(${k})" dy="${size * (lop === "a" ? 0.37 : 0.35)}">${sach(s)}</text>`;
+}
+/** Số đầu tiên trong chuỗi chạy từ 0 lên, giữ đúng số chữ số lẻ; p = 1 trả về đúng chuỗi gốc. */
+function chay(s, p) {
+  if (p >= 1) return s;
+  return s.replace(/\d+(?:[.,]\d+)?/, (m) => {
+    const le_ = (m.split(/[.,]/)[1] || "").length;
+    const v = (parseFloat(m.replace(",", ".")) * p).toFixed(le_);
+    return m.includes(",") ? v.replace(".", ",") : v;
+  });
+}
+
+const VE = {
+  mg_price(t, c) {   // giá không chạy số: dừng hình giữa chừng sẽ ra giá sai
+    const p = doan(t, 0.25, 0.4), bat = doan(t, 1.05, 0.3);
+    return chu(cx, y0 + 70, c.label, "b", 52, "#fff", 3, { o: doan(t, 0.12, 0.2) }) +
+      chu(cx, cy + 40, c.value, "a", co(c.value, "a", 200, bw - 80), accent, 6,
+        { o: kep(p * 2), k: (0.6 + 0.4 * nay(p)) * (1 + 0.07 * Math.sin(Math.PI * bat)) });
+  },
+  mg_floors(t, c) {
+    const a = x0 + 50, b = x0 + 330, fh = Math.min(70, Math.floor((bh - 150) / c.levels.length));
+    const day = y0 + bh - 40, buoc = Math.min(0.16, 0.7 / c.levels.length);
+    let s = "";
+    c.levels.forEach((lv, i) => {
+      const p = doan(t, 0.2 + i * buoc, 0.28), yb = day - i * fh - (1 - nay(p)) * 90;
+      s += `<g opacity="${kep(p * 3)}"><rect x="${a}" y="${yb - fh + 6}" width="${b - a}" height="${fh - 6}" fill="${i ? "#fff" : accent}" stroke="#1e1e1e" stroke-width="4"/>` +
+        [a + 18, b - 52].map((wx) => `<rect x="${wx}" y="${yb - fh + 20}" width="34" height="${Math.max(6, fh - 34)}" fill="#78a0dc" stroke="#1e1e1e" stroke-width="3"/>`).join("") +
+        chu((a + b) / 2, yb - fh / 2 + 3, lv, "b", co(lv, "b", Math.max(20, fh * 0.42), b - a - 120), "#1e1e1e", 0) + "</g>";
+    });
+    const pm = doan(t, 0.2 + c.levels.length * buoc, 0.3), top = day - c.levels.length * fh + 6 - (1 - nay(pm)) * 90;
+    s += `<polygon opacity="${kep(pm * 3)}" points="${a - 22},${top} ${(a + b) / 2},${top - 80} ${b + 22},${top}" fill="#e12828" stroke="#fff" stroke-width="2"/>`;
+    const tx = (b + x0 + bw) / 2 + 10, rong = x0 + bw - b - 70, n = c.lines.length;
+    const cao = (bh - (c.rooms ? 100 : 50)) / n / 1.22;   // chừa dấu tiếng Việt, không tràn khỏi thẻ
+    const size = Math.min(cao, ...c.lines.map((l) => co(l, "a", 120, rong))), lh = size * 1.22;
+    const y = cy - (lh * n) / 2 + lh / 2 - (c.rooms ? 24 : 0);
+    c.lines.forEach((l, i) => {
+      const p = doan(t, 0.3 + i * 0.16, 0.3);
+      s += chu(tx + (1 - em(p)) * 80, y + i * lh, l, "a", size, i ? "#fff" : accent, 5, { o: p });
+    });
+    if (c.rooms) s += chu(tx, y + n * lh - lh / 2 + 22, c.rooms, "b", co(c.rooms, "b", 40, rong), "#fff", 3, { o: doan(t, 0.4 + n * 0.16, 0.25) });
+    return s;
+  },
+  mg_dims(t, c) {
+    const a = x0 + 150, b = x0 + bw - 170, tr = y0 + 95, d = y0 + bh - 85, k = c.flare * (d - tr) / 2;
+    const p = em(doan(t, 0.2, 0.8)), o = doan(t, 0.75, 0.25), dem = em(doan(t, 0.4, 0.7));
+    let s = `<polygon points="${a},${tr} ${b},${tr - k} ${b},${d + k} ${a},${d}" fill="${accent}" fill-opacity="${0.12 * p}" stroke="${accent}" stroke-width="6"
+      stroke-linejoin="round" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - p}"/>`;
+    if (c.area) s += chu((a + b) / 2, (tr + d) / 2, chay(c.area, dem), "a", co(c.area, "a", 130, b - a - 40), "#fff", 5, { o: doan(t, 0.35, 0.2), k: 0.8 + 0.2 * nay(doan(t, 0.35, 0.4)) });
+    if (c.width) {
+      s += chu((a + b) / 2, tr - 38, `DÀI ${c.length}m`, "b", 36, accent, 3, { o });
+      s += chu(a - 40, (tr + d) / 2, `NGANG ${c.width}m`, "b", 36, accent, 3, { o, xoay: -90 });
+      if (c.back) s += chu(x0 + bw - 90, cy, "NỞ HẬU", "b", 30, "#fff", 3, { o }) + chu(x0 + bw - 90, cy + 40, `${c.back}m`, "b", 40, accent, 3, { o });
+    }
+    return s;
+  },
+  mg_route(t, c) {
+    const dy = y0 + bh - 95, hx = x0 + bw - 230, p1 = em(doan(t, 0.15, 0.45)), p2 = em(doan(t, 0.5, 0.4)), p3 = doan(t, 0.85, 0.3);
+    let s = `<g stroke="#fff" stroke-opacity=".16" stroke-width="2">`;
+    for (let g = x0 + 40; g < x0 + bw - 20; g += 70) s += `<path d="M${g} ${y0 + 20}V${y0 + bh - 20}"/>`;
+    for (let g = y0 + 40; g < y0 + bh - 20; g += 70) s += `<path d="M${x0 + 20} ${g}H${x0 + bw - 20}"/>`;
+    s += "</g>";
+    if (p1 > 0) s += `<path d="M${x0 + 30} ${dy}h${(bw - 60) * p1}" stroke="${accent}" stroke-width="22"/>`;
+    if (p2 > 0) s += `<path d="M${hx} ${dy}v${-(dy - y0 - 120) * p2}" stroke="#fff" stroke-width="14"/>`;
+    if (p3 > 0) s += `<g transform="translate(${hx} ${y0 + 122}) scale(${Math.max(0.01, nay(p3))})"><rect x="-34" y="-52" width="68" height="52" fill="#fff" stroke="#1e1e1e" stroke-width="3"/><polygon points="-46,-50 0,-88 46,-50" fill="#e12828"/></g>`;
+    s += chu(x0 + 60, dy + 46, c.label, "b", co(c.label, "b", 34, bw - 120), "#fff", 3, { neo: "start", o: doan(t, 0.35, 0.25) });
+    s += chu(x0 + 60, y0 + 140, chay(c.value, em(doan(t, 0.5, 0.6))), "a", co(c.value, "a", 140, bw - 380), accent, 6, { neo: "start", o: doan(t, 0.45, 0.2) });
+    return s;
+  },
+};
+
+function ve(T) {
+  const x = the.find((v) => T >= v.s - 1e-4 && T < v.s + v.L - 1e-4);
+  if (!x) { root.innerHTML = ""; return; }
+  const t = T - x.s, vao = doan(t, 0, 0.32), ra = doan(t, x.L - 0.22, 0.2);
+  const k = (0.82 + 0.18 * nay(vao)) * (1 - 0.06 * ra), o = kep(vao * 2.5) * (1 - ra);
+  const sang = 0.75 + 0.25 * Math.sin(t * 4), quet = x0 - 260 + (bw + 520) * doan(t, 0.5, 0.7);
+  root.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" opacity="${o}">
+    <defs><filter id="mo" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+    <clipPath id="hop"><rect x="${x0}" y="${y0}" width="${bw}" height="${bh}" rx="30"/></clipPath></defs>
+    <g transform="translate(${cx} ${cy}) scale(${k}) translate(${-cx} ${-cy})">
+      <rect x="${x0 - 4}" y="${y0 - 4}" width="${bw + 8}" height="${bh + 8}" rx="34" fill="none" stroke="${accent}" stroke-width="18" opacity="${0.9 * sang}" filter="url(#mo)"/>
+      <rect x="${x0}" y="${y0}" width="${bw}" height="${bh}" rx="30" fill="${bg}" stroke="${accent}" stroke-width="7"/>
+      <g clip-path="url(#hop)"><path d="M${quet} ${y0}h110l-120 ${bh}h-110z" fill="#fff" opacity=".10"/></g>
+      ${VE[x.kind](t, x.c)}
+    </g></svg>`;
+}
+window.addEventListener("hf-seek", (e) => ve(e.detail.time));
+window.__hf = window.__hf || {};
+window.__hf.buildReady = window.__hf.buildReady || {};
+window.__hf.buildReady.font = Promise.all([document.fonts.load('40px "HV Anton"', "Ầ1"), document.fonts.load('40px "HV Be Vietnam"', "Ầ1")]).then(() => ve(0));
+</script>
+</body>
+</html>
