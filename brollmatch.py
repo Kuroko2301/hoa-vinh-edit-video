@@ -120,6 +120,37 @@ def mentions(words, t_lo, t_hi):
     return out
 
 
+# Địa danh nhận qua TÊN TỆP cảnh trám ("aeon.mp4", "nha ga t3.mp4", "cho tan huong.mp4"), bật bằng "name_match"
+PLACES = ["aeon", "ga t3", "san bay", "cho", "truong", "cong vien", "sieu thi", "benh vien", "dam sen", "etown",
+          "luy ban bich", "au co", "truong chinh", "cong hoa", "cach mang thang tam", "nguyen son", "vuon lai",
+          "van cao", "hoa binh", "tan ky tan quy", "le trong tan", "go dau", "tan huong", "doc lap"]
+
+
+def _bare(s):
+    s = unicodedata.normalize("NFD", (s or "").lower().replace("đ", "d"))
+    return " " + re.sub(r"[^a-z0-9]+", " ", "".join(c for c in s if unicodedata.category(c) != "Mn")).strip() + " "
+
+
+def place_mentions(words, names, t_lo, t_hi):
+    """[(giây, chỉ số tệp)]: người nói nhắc đúng địa danh có trong tên tệp cảnh trám."""
+    out, text, starts = [], " ", []
+    for w in words:
+        starts.append(len(text) - 1)
+        text += _bare(w["w"]).strip() + " "
+    for i, n in enumerate(names):
+        nm = _bare(os.path.splitext(os.path.basename(n))[0])
+        for p in PLACES:
+            if f" {p} " not in nm:
+                continue
+            for m in re.finditer(f" {p} ", text):
+                k = max(q for q, st in enumerate(starts) if st <= m.start())
+                if p == "cho" and _strip(words[k]["w"]).strip(".,!? ") != "chợ":
+                    continue
+                if t_lo <= words[k]["s"] <= t_hi:
+                    out.append((words[k]["s"], i))
+    return sorted(set(out))
+
+
 def match(scores, lab):
     """Độ khớp của 1 cảnh trám với 1 loại cảnh người nói nhắc (0..1)."""
     if not scores:
@@ -181,6 +212,17 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
         i, _ = clip_for(labs, need=-9)
         if i is not None:
             add(i, a, b - a)
+    # 1b) tên tệp có địa danh mà người nói nhắc tới (AEON, nhà ga T3...): hiện đúng lúc nhắc, mỗi tệp 1 lần
+    if bl.get("name_match"):
+        done = set()
+        for t, i in place_mentions(words, [f for f, _ in fillers], start, end - 1.0):
+            t0 = snap(t - 0.1, max(start, t - 0.6), t + 0.3)
+            L = min(L0, end - t0)
+            if i in done or not free(t0, L):
+                continue
+            done.add(i)
+            add(i, t0, L)
+            log(f"B-roll đúng địa danh: {os.path.basename(fillers[i][0])} lúc {t0:.1f}s")
     # 2) đúng lúc nhắc tới cảnh có trong Source
     last = -1e9
     for t, lab in mentions(words, start, end - 1.0):

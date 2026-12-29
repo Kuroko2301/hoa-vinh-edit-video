@@ -25,6 +25,12 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 | Âm thanh hiệu ứng | `sfx` | gắn tệp cho từng lúc: `title`, `emphasis`, `mg`, `broll`, `price`, `spec`, `map`, `form`, `ding` (diện tích và giá), `pin`, `recap` |
 | Nhạc nền | `audio` | `music`, `music_db`, `denoise`, `loudnorm` |
 
+Kiểu **`hieu_thich_nha`** (đặt ở `subtitles.style` và `title.style`, file `hieuthichnha.py`): tiêu đề ĐƯỜNG – QUẬN / kích thước / `4.x Ty`,
+chữ nhấn 1–3 dòng hiện từng từ theo lời nói (vàng: số, giá, điểm mạnh; trắng: địa danh, công năng), tự né mặt, canh giữa ở `x` 475 rộng `max_w` 690
+để chừa cột nút TikTok. `brand`: tên thương hiệu người nói xưng ở cuối. `sfx`: `gia` (nói giá), `so` (sổ hồng / xem nhà), `ten` (xưng tên).
+`broll.name_match`: tệp cảnh trám đặt tên theo địa danh (`aeon.mp4`, `nha ga t3.mp4`, `cho tan huong.mp4`) thì hiện đúng lúc nói tới nơi đó.
+
 Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
 Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.
+Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-thich-nha.zip`.

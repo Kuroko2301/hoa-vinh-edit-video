@@ -828,7 +828,7 @@ def make_map_png(highlights, cfg, path, font_dirs, log):
 
 
 # ============================================================== SFX ======
-SFX_ORDER = ["form", "price", "map", "spec", "mg", "title", "ding", "pin", "recap", "emphasis", "broll"]
+SFX_ORDER = ["form", "gia", "so", "ten", "price", "map", "spec", "mg", "title", "ding", "pin", "recap", "emphasis", "broll"]
 
 
 def sfx_events(scfg, times, dirs):

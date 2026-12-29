@@ -1582,7 +1582,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1618,7 +1618,13 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
     pnn = tit.get("enabled") and tit.get("style") == "phat_nha_ngon"
-    if pnn:
+    htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
+    if htn:
+        # Kiểu "Hiếu Thích Nhà": tiêu đề + chữ nhấn 1–3 dòng theo lời nói (hieuthichnha.py)
+        import hieuthichnha
+        title_end = hieuthichnha.events(ev, words, highlights, cfg, duration, form_t, info,
+                                        fact_names(cfg.get("_facts") or {}), ass_color, ass_time, ass_escape, _text_w)
+    elif pnn:
         # Kiểu "Phát Nhà Ngon": tiêu đề, chữ nhấn cặp, ghim địa điểm, bảng tóm tắt, chữ form (phatnhangon.py)
         import phatnhangon
         title_end = phatnhangon.events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass_time,
@@ -1656,8 +1662,8 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if pnn:
-        pass   # đã vẽ chung trong phatnhangon.events
+    if pnn or htn:
+        pass   # đã vẽ chung trong phatnhangon.events / hieuthichnha.events
     elif emp.get("enabled") and emp.get("style") == "board":
         import mograph
         mograph.ass_events(ev, boards or [], cfg, W, rep, info, ass_color, ass_time, ass_escape, apply_replace,
@@ -1691,7 +1697,9 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     if cfg.get("watermark", {}).get("enabled"):
         import tukhoa
         tukhoa.watermark_events(ev, cfg, W, duration, ass_color, ass_time, ass_escape)
-    if sub.get("enabled") and words and sub.get("style") == "tu_khoa":
+    if htn:
+        pass
+    elif sub.get("enabled") and words and sub.get("style") == "tu_khoa":
         # Chữ 2 tầng: chữ nhỏ có chân dẫn ý + TỪ KHOÁ to nghiêng gạch chân (tukhoa.py)
         import tukhoa
         tukhoa.sub_events(ev, words, cfg, W, title_end, form_t, busy, fact_names(cfg.get("_facts") or {}),
@@ -2201,6 +2209,12 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if tit.get("enabled") and tit.get("style") == "phat_nha_ngon":
         import phatnhangon
         phatnhangon.face_shift(base, new_dur, float(tit.get("duration", 8)), cfg, highlights, log)
+    if cfg["subtitles"].get("enabled") and cfg["subtitles"].get("style") == "hieu_thich_nha":
+        import hieuthichnha
+        try:
+            hieuthichnha.faces(base, new_words, cfg, fact_names(cfg["_facts"]), overlays, form_t, new_dur, log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Né mặt: bỏ qua ({e})")
     info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy, boards)
     if info.get("hook"):
         log(f"Câu hook tự ghép: {info['hook']}")
