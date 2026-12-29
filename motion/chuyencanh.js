@@ -116,13 +116,16 @@ void main(){ gl_FragColor = vec4(transition(_uv).rgb, 1.0); }`));
     await page.goto(`http://127.0.0.1:${sv.address().port}/`);
     await page.evaluate(trongTrang, W, H);
     for (const [k, v] of job.viec.entries()) {
-      const t = transitions.find((x) => x.name === v.ten);
+      // "Ten~" = chạy ngược: cảnh mới phủ dần lên cảnh cũ thay vì cảnh cũ bị lột ra (vd lật trang vào)
+      const nguoc = v.ten.endsWith("~"), ten = v.ten.replace(/~$/, "");
+      const t = transitions.find((x) => x.name === ten);
       if (!t) throw new Error("gl-transitions không có kiểu " + v.ten);
       if (t.textures && t.textures.length) throw new Error(v.ten + " cần hình phụ, không dùng được");
       const { name, glsl, defaultParams, paramsTypes } = t;
       for (let i = 1; i <= v.n; i++) {
         await page.evaluate((...x) => window.ve(...x), { name, glsl, defaultParams, paramsTypes },
-          `/${k}/a/${i}`, `/${k}/b/${i}`, i / (v.n + 1), `/${k}/ra/${i}`);
+          `/${k}/${nguoc ? "b" : "a"}/${i}`, `/${k}/${nguoc ? "a" : "b"}/${i}`,
+          nguoc ? 1 - i / (v.n + 1) : i / (v.n + 1), `/${k}/ra/${i}`);
       }
     }
   } finally {

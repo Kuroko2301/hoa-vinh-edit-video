@@ -59,6 +59,8 @@ def chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che=()):
     """
     tc = cfg["broll"].get("transition") or {}
     kieu = [k for k in tc.get("names") or [] if k]
+    # exit_names: kiểu lúc RA khỏi cảnh trám (không ghi thì giống lúc vào); "Cut" = cắt thẳng
+    kieu_ra = [k for k in tc.get("exit_names") or [] if k] or kieu
     if not overlays or not tc.get("enabled") or not kieu:
         return overlays
     thieu = san_sang("gl-transitions")
@@ -66,13 +68,13 @@ def chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che=()):
         log(f"Chuyển cảnh: {thieu}, giữ kiểu cắt thẳng")
         return overlays
     try:
-        return _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, float(tc.get("duration", 0.3)))
+        return _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, kieu_ra, float(tc.get("duration", 0.3)))
     except Exception as e:  # noqa: BLE001
         log(f"Chuyển cảnh bị lỗi, giữ kiểu cắt thẳng ({e})")
         return overlays
 
 
-def _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, dai):
+def _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, kieu_ra, dai):
     import pipeline
     fps = int(cfg["output"]["fps"])
     d = os.path.join(tmp, "chuyen")
@@ -83,6 +85,7 @@ def _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, dai):
         tong = max(1, round(L * fps))
         n = min(round(dai * fps), tong // 4)
         vao, ra = _canh(t0, L, n / fps, che) if n >= 3 else (False, False)
+        vao, ra = vao and kieu[j % len(kieu)] != "Cut", ra and kieu_ra[j % len(kieu_ra)] != "Cut"
         clip = os.path.join(d, f"goc{j}.mp4")
         ins, loc = nguon(j, "0:v", "v")
         _chay(["ffmpeg", "-y", "-v", "error"] + ins + ["-filter_complex", loc, "-map", "[v]", "-an",
@@ -100,7 +103,7 @@ def _chuyen_canh(base, overlays, cfg, nguon, nen, tmp, log, che, kieu, dai):
             _chay(["ffmpeg", "-y", "-v", "error", "-i", clip, "-vf",
                    f"trim=start_frame={i0}:end_frame={i0 + n},setpts=PTS-STARTPTS,{RA_JPG}", "-q:v", "2", p["tram"]], 300)
             a, b = (p["nen"], p["tram"]) if dau == "vao" else (p["tram"], p["nen"])
-            viec.append({"ten": kieu[j % len(kieu)], "n": n, "a": a, "b": b, "ra": p["ra"]})
+            viec.append({"ten": (kieu if dau == "vao" else kieu_ra)[j % (len(kieu) if dau == "vao" else len(kieu_ra))], "n": n, "a": a, "b": b, "ra": p["ra"]})
     if not viec:
         return overlays
     v = pipeline.probe(canh[0][0])["video"]

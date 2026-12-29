@@ -213,6 +213,18 @@ def _tiles(H, W, ov=70):
             yield max(0, c * tw - ov), max(0, r * th - ov), min(W, (c + 1) * tw + ov), min(H, (r + 1) * th + ov)
 
 
+def _tiles_fine(H, W, ov=40):
+    """Ô nhỏ 4 x 6 ở phần giữa khung: thấy được bảng số nhà bé xíu ("29" trên trụ cổng, cao ~35 px)."""
+    if max(H, W) <= 900:
+        return
+    y0, y1 = int(H * 0.2), int(H * 0.85)
+    tw, th = W // 4, (y1 - y0) // 6
+    for r in range(6):
+        for c in range(4):
+            yield (max(0, c * tw - ov), y0 + r * th - ov, min(W, (c + 1) * tw + ov),
+                   min(H, y0 + (r + 1) * th + ov))
+
+
 def _pattern_like(txt, bh, y1, H, kind="house"):
     """Hoa văn gạch lát vỉa hè / sàn hay bị OCR đọc thành "888", "1838", "08886" (căn Lũy Bán Bích 17/12:
     cả nửa dưới khung bị làm mờ suốt video). Biển số xe thật chữ nhỏ (< 3% chiều cao khung) nên chỉ coi là
@@ -230,12 +242,12 @@ def _pattern_like(txt, bh, y1, H, kind="house"):
     return bh > 0.055 * H and y1 > 0.78 * H
 
 
-def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45):
+def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False):
     """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
     Trả về [x0, y0, x1, y1, chữ, loại]."""
     H, W = img_bgr.shape[:2]
     out = []
-    for ox, oy, ex, ey in _tiles(H, W):
+    for ox, oy, ex, ey in list(_tiles(H, W)) + (list(_tiles_fine(H, W)) if fine else []):
         try:
             res = _ocr()(img_bgr[oy:ey, ox:ex])
         except Exception:  # noqa: BLE001
@@ -414,7 +426,9 @@ def mask_video(src, dst, mcfg, fps, log):
     texts = set()
     prev = None         # (chỉ số khung mẫu, ảnh xám, boxes)
     buf = []            # ảnh xám các khung giữa 2 mẫu
-    back_n = 3          # số nhịp tối đa bám xuôi / ngược khi OCR lỡ không thấy
+    fine_every = int(mcfg.get("fine_every", 0) or 0)   # cứ N nhịp soi kỹ 1 lần tìm số nhỏ (0 = tắt)
+    back_n = 3          # số nhịp tối đa bám ngược khi OCR lỡ không thấy
+    carry_n = int(mcfg.get("carry", back_n))   # số nhịp tối đa bám xuôi (vẫn khớp hình thì vẫn che)
     from collections import deque
     hist = deque(maxlen=back_n * step)   # (chỉ số khung, ảnh xám) gần nhất, để bám ngược
 
@@ -435,7 +449,7 @@ def mask_video(src, dst, mcfg, fps, log):
                 if b_ is not None and tr and tr[-1] is not None:
                     end = tr[-1]
                     age = bx[7] if len(bx) > 7 else 0
-                    if age < back_n and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
+                    if age < carry_n and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
                         d = [end[i] - bx[i] for i in range(4)]
                         t6 = bx[6] if len(bx) > 6 and bx[6] else bx[:4]
                         carry.append(list(end) + [bx[4], bx[5], tuple(t6[i] + d[i] for i in range(4)), age + 1])
@@ -462,7 +476,7 @@ def mask_video(src, dst, mcfg, fps, log):
         img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
         g = cv2.cvtColor(cv2.resize(img, (int(W * s), int(H * s)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         if n % step == 0:
-            bs = detect_boxes(img, min_digits, pad)
+            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (n // step) % fine_every == 0)
             found += len(bs)
             texts.update(b[4] for b in bs)
             cur = (n, g, bs)
@@ -814,7 +828,7 @@ def make_map_png(highlights, cfg, path, font_dirs, log):
 
 
 # ============================================================== SFX ======
-SFX_ORDER = ["form", "price", "map", "spec", "mg", "title", "emphasis", "broll"]
+SFX_ORDER = ["form", "price", "map", "spec", "mg", "title", "ding", "pin", "recap", "emphasis", "broll"]
 
 
 def sfx_events(scfg, times, dirs):
