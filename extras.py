@@ -242,7 +242,32 @@ def _pattern_like(txt, bh, y1, H, kind="house"):
     return bh > 0.055 * H and y1 > 0.78 * H
 
 
-def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False):
+def _blue_plates(img_bgr):
+    """Bảng số nhà men xanh chữ trắng, dò theo màu: bảng bị hoa / dây điện che một phần thì OCR không đọc
+    ra số nhưng người xem vẫn đọc được. Xanh men (H 110–120) khác xanh trời, bạt, xe (H 104–107)."""
+    import cv2
+    import numpy as np
+    H, W = img_bgr.shape[:2]
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    ker = np.ones((9, 9), np.uint8)
+    m = cv2.inRange(hsv, (104, 120, 45), (126, 255, 215))
+    m = cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_CLOSE, ker), cv2.MORPH_OPEN, ker)
+    out = []
+    for x, y, w, h, a in cv2.connectedComponentsWithStats(m)[2][1:]:
+        cham = x <= 1 or x + w >= W - 1     # bảng đang ló nửa chừng ở mép khung
+        if not ((20 if cham else 34) <= w <= 0.3 * W and 24 <= h <= 0.12 * H
+                and (0.4 if cham else 1.0) <= w / h <= 2.4 and a >= 0.68 * w * h):
+            continue
+        r = hsv[y:y + h, x:x + w]
+        white = (r[..., 1] < 90) & (r[..., 2] > 130)
+        inner = white[h // 5:h - h // 5, w // 6:w - w // 6].mean()
+        hue = float(np.median(r[..., 0][m[y:y + h, x:x + w] > 0]))
+        if hue >= 110 and 0.15 <= white.mean() <= 0.55 and inner >= 0.18:
+            out.append((int(x), int(y), int(x + w), int(y + h)))
+    return out
+
+
+def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blue=False):
     """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
     Trả về [x0, y0, x1, y1, chữ, loại]."""
     H, W = img_bgr.shape[:2]
@@ -278,6 +303,12 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False):
                 dup[:4] = [min(dup[0], box[0]), min(dup[1], box[1]), max(dup[2], box[2]), max(dup[3], box[3])]
                 a, b = dup[6], box[6]
                 dup[6] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+    for x0, y0, x1, y1 in _blue_plates(img_bgr) if blue else []:
+        k = 0.2 * (y1 - y0) + 8
+        box = [max(0, int(x0 - k)), max(0, int(y0 - k)), min(W, int(x1 + k)), min(H, int(y1 + k)), "bảng xanh", "house",
+               (float(x0), float(y0), float(x1), float(y1))]
+        if not any(_inside(box, o) for o in out):
+            out.append(box)
     return out
 
 
@@ -476,7 +507,8 @@ def mask_video(src, dst, mcfg, fps, log):
         img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
         g = cv2.cvtColor(cv2.resize(img, (int(W * s), int(H * s)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         if n % step == 0:
-            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (n // step) % fine_every == 0)
+            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (n // step) % fine_every == 0,
+                              blue=bool(mcfg.get("blue_plate")))
             found += len(bs)
             texts.update(b[4] for b in bs)
             cur = (n, g, bs)
@@ -561,7 +593,8 @@ def mask_image(src, dst, mcfg):
     if img is None:
         return -1
     H, W = img.shape[:2]
-    bs = detect_boxes(img, int(mcfg.get("min_digits", 2)), float(mcfg.get("pad", 0.35)))
+    bs = detect_boxes(img, int(mcfg.get("min_digits", 2)), float(mcfg.get("pad", 0.35)),
+                      blue=bool(mcfg.get("blue_plate")))
     bs += manual_boxes(mcfg, 0.0, W, H) if mcfg.get("boxes_images") else []
     if not bs:
         return 0

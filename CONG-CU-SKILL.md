@@ -17,7 +17,7 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 | Cảnh trám (B-roll) | `broll` | `mode`: `full` (toàn khung) / `card` (thẻ ngang, nền mờ); `placement`: `smart`; `match` (máy nhìn hình, chèn đúng lúc người nói nhắc tới cảnh đó), `min`, `max`, `length`, `start` |
 | Chuyển cảnh vào / ra cảnh trám | `broll.transition` | `enabled` (mặc định bật, `false` = cắt thẳng), `duration` (giây, 0.3), `names`: các kiểu dùng lần lượt, mặc định `WhipPan` (lia nhanh), `CrossZoom` (zoom xuyên), `LensPush` (đẩy ống kính). Hơn 400 kiểu khác xem ở gl-transitions.com, ghi đúng tên. Thêm `~` sau tên để chạy ngược (`InvertedPageCurl~` = lật trang phủ vào), `Cut` = cắt thẳng, `exit_names`: kiểu riêng lúc ra |
 | Cảnh trám nửa trên | `broll.split` | `enabled`, `height`, `max`: lúc nhắc tới địa điểm, cảnh trám chỉ nằm nửa trên, người nói vẫn thấy ở dưới |
-| Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay), `fine_every` (cứ N nhịp soi kỹ tìm bảng số nhà nhỏ, lâu hơn khoảng 1,5 lần; 0 = tắt), `carry` (số nhịp bám tiếp khi máy lỡ không đọc được) |
+| Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay), `fine_every` (cứ N nhịp soi kỹ tìm bảng số nhà nhỏ, lâu hơn khoảng 1,5 lần; 0 = tắt), `blue_plate` (dò thêm bảng số nhà men xanh theo màu, che được cả bảng bị hoa / dây điện che một phần), `carry` (số nhịp bám tiếp khi máy lỡ không đọc được) |
 | Khung giá / thẻ thông số / bản đồ | `price_box`, `spec_card`, `map` | bật `enabled` |
 | Logo | `logo` | `file`, `width`, `y`, `opacity` |
 | Chữ thương hiệu mờ | `watermark` | `text`, `y`, `size`, `opacity`, `color` |

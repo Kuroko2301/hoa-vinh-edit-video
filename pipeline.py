@@ -1947,6 +1947,7 @@ def stage_mask(S, cfg, W, H, FPS, tmp, log):
         return
     out = []
     for i, (f, fi) in enumerate(S["fillers"]):
+        fi = dict(fi, name=fi.get("name") or os.path.basename(f))   # tên gốc, để tìm cảnh theo địa danh sau khi che
         try:
             if fi["kind"] == "video":
                 L = min(fi["duration"] or 12.0, float(mk.get("broll_max_sec", 20)))

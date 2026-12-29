@@ -174,10 +174,10 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     used = {}
     out = []
 
-    def clip_for(lab_list, need=thr):
+    def clip_for(lab_list, need=thr, lap=0.15):
         best, bs = None, -1.0
         for i, (f, fi) in enumerate(fillers):
-            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - 0.15 * used.get(f, 0)
+            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
             if sc > bs:
                 best, bs = i, sc
         return (best, bs) if best is not None and bs >= need else (None, bs)
@@ -215,14 +215,14 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     # 1b) tên tệp có địa danh mà người nói nhắc tới (AEON, nhà ga T3...): hiện đúng lúc nhắc, mỗi tệp 1 lần
     if bl.get("name_match"):
         done = set()
-        for t, i in place_mentions(words, [f for f, _ in fillers], start, end - 1.0):
+        for t, i in place_mentions(words, [fi.get("name") or f for f, fi in fillers], start, end - 1.0):
             t0 = snap(t - 0.1, max(start, t - 0.6), t + 0.3)
             L = min(L0, end - t0)
             if i in done or not free(t0, L):
                 continue
             done.add(i)
             add(i, t0, L)
-            log(f"B-roll đúng địa danh: {os.path.basename(fillers[i][0])} lúc {t0:.1f}s")
+            log(f"B-roll đúng địa danh: {fillers[i][1].get('name') or os.path.basename(fillers[i][0])} lúc {t0:.1f}s")
     # 2) đúng lúc nhắc tới cảnh có trong Source
     last = -1e9
     for t, lab in mentions(words, start, end - 1.0):
@@ -250,7 +250,7 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
             if not free(t, L0) or any(abs(t - o[2]) < spacing * 1.5 for o in out):
                 continue
             labs = [lab for _, lab in mentions(words, t - 2.0, t + L0 + 1.0)] or ["facade"]
-            i, sc = clip_for(labs, need=-9)
+            i, sc = clip_for(labs, need=-9, lap=1.5 if bl.get("fresh") else 0.15)   # "fresh": cảnh chưa dùng trước
             if i is not None:
                 add(i, t, L0)
                 need -= 1
