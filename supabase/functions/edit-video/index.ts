@@ -42,8 +42,42 @@ async function gh(path: string, init: RequestInit = {}) {
 
 // 29/12/2026 (Di): đăng đa nền tảng chỉ dành cho người được chỉ định. Quyền = dòng "duoc_dang:<id>" trong ev_cai_dat; Admin luôn được.
 // Câu báo KHÔNG dùng chữ "khoá"/"mở": trang web thấy 403 có 2 chữ đó sẽ khoá luôn cả Edit video.
-const duocDang = async (p: any) => p.role === "admin" || (await setting("duoc_dang:" + p.id)) === "1";
+const duocDang = async (p: any) => !p.khach && (p.role === "admin" || (await setting("duoc_dang:" + p.id)) === "1");
 const CHUA_DUOC_DANG = "Đăng đa nền tảng chỉ dành cho anh em được chỉ định. Bạn nhờ Admin thêm tên giúp nha.";
+
+// 29/12/2026 (Di): vai Khách (nguoi_dung.vai_tro = "khach") chỉ dùng Edit video, tối đa 2 video/ngày theo giờ Việt Nam.
+// Lượt bị lỗi / bị huỷ không tính. Câu báo hết lượt trả mã 429 để trang web không khoá cả Edit video.
+const KHACH_TOI_DA = 2;
+const dauNgayVN = () => new Date(Math.floor((Date.now() + 7 * 3600e3) / 86400e3) * 86400e3 - 7 * 3600e3).toISOString();
+const HET_LUOT = `Bạn đã xong ${KHACH_TOI_DA} video ngày hôm nay rồi. Mai quay lại edit tiếp nha!`;
+const DU_LUOT = `Bạn đã dùng đủ ${KHACH_TOI_DA} lượt hôm nay, video đang được edit. Mai quay lại edit tiếp nha!`;
+async function luotKhach(uid: string) { // lượt hôm nay không lỗi, cũ trước mới sau
+  const doc = async () => (await admin.from("ev_luot").select("id,run_id,status,created_at").eq("user_id", uid)
+    .gte("created_at", dauNgayVN()).neq("status", "error").order("created_at").order("id")).data || [];
+  let ds = await doc();
+  // Khách đóng trang giữa chừng thì trạng thái còn cũ → hỏi lại máy edit trước khi báo hết lượt
+  const treo = ds.filter((x: any) => x.status !== "done" && x.run_id);
+  if (ds.length >= KHACH_TOI_DA && treo.length) {
+    await Promise.all(treo.map(async (x: any) => {
+      try {
+        const r = await gh(`/actions/runs/${x.run_id}`);
+        if (!r.ok) return;
+        const run = await r.json();
+        if (run.status !== "completed") return;
+        const status = run.conclusion === "success" ? "done" : "error";
+        const them = status === "done" ? { video_url: await videoUrl(x.id) } : {};
+        await admin.from("ev_luot").update({ status, ...them }).eq("id", x.id);
+      } catch (_) { /* giữ nguyên, lần sau hỏi lại */ }
+    }));
+    ds = await doc();
+  }
+  return ds;
+}
+async function hanMuc(uid: string) {
+  const ds = await luotKhach(uid), xong = ds.filter((x: any) => x.status === "done").length;
+  return { toi_da: KHACH_TOI_DA, da_dung: ds.length, xong, het: ds.length >= KHACH_TOI_DA,
+    bao: ds.length < KHACH_TOI_DA ? "" : xong >= KHACH_TOI_DA ? HET_LUOT : DU_LUOT };
+}
 
 const MXH = ["facebook_page", "instagram", "threads", "youtube"];
 
@@ -102,11 +136,13 @@ Deno.serve(async (req) => {
     const jwt = (req.headers.get("x-hv-token") || req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     const { data: u, error: ue } = await admin.auth.getUser(jwt);
     if (ue || !u?.user) throw new HttpError(401, "Phiên Hoa Vinh City đã hết, bạn mở lại app Hoa Vinh City nha.");
-    const { data: nd } = await admin.from("nguoi_dung").select("ho_ten,trang_thai").eq("id", u.user.id).maybeSingle();
+    const { data: nd } = await admin.from("nguoi_dung").select("ho_ten,trang_thai,vai_tro").eq("id", u.user.id).maybeSingle();
     if (!nd || nd.trang_thai !== "hoat_dong") throw new HttpError(403, "Tài khoản Hoa Vinh City chưa hoạt động.");
     const { data: me } = await admin.from("ev_ho_so").select("*").eq("id", u.user.id).maybeSingle();
     if (!me || !me.active) throw new HttpError(403, "Edit video đang khoá, chưa được mở cho tài khoản này.");
-    const isAdmin = me.role === "admin";
+    const khach = nd.vai_tro === "khach";
+    me.khach = khach;
+    const isAdmin = me.role === "admin" && !khach;
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
     const needAdmin = () => { if (!isAdmin) throw new HttpError(403, "Chỉ Admin mới làm được việc này."); };
@@ -115,6 +151,7 @@ Deno.serve(async (req) => {
       case "me": {
         await admin.from("ev_ho_so").update({ last_login: new Date().toISOString() }).eq("id", me.id);
         return json({ profile: { ...me, approved: true }, github_ready: !!(await setting("github_token")),
+          han_muc: khach ? await hanMuc(me.id) : null,
           hv: true, session_claimed: true, other_device: false, same_browser: false });
       }
       case "claim":
@@ -174,6 +211,7 @@ Deno.serve(async (req) => {
       case "dispatch": {
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
+        if (khach) { const h = await hanMuc(me.id); if (h.het) throw new HttpError(429, h.bao); }
         const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
         const zips: { path?: string; url?: string; hash?: string; drive?: string; name: string }[] = [];
         for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
@@ -210,18 +248,30 @@ Deno.serve(async (req) => {
         }
         const jobId = "edit-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12) + "-" +
           crypto.randomUUID().slice(0, 5);
+        const luot = { id: jobId, user_id: me.id, drive_url: url, skills: [...builtin, ...zips.map((z) => z.name)], status: "queued" };
+        const boLuot = () => admin.from("ev_luot").delete().eq("id", jobId);
+        if (khach) {
+          // Giữ chỗ trước khi gọi máy edit, để bấm 2 máy / 2 lần cùng lúc cũng không vượt số lượt
+          const { error } = await admin.from("ev_luot").insert(luot);
+          if (error) throw new HttpError(500, "Chưa tạo được lượt edit: " + error.message);
+          if ((await luotKhach(me.id)).findIndex((x: any) => x.id === jobId) >= KHACH_TOI_DA) {
+            await boLuot();
+            throw new HttpError(429, DU_LUOT);
+          }
+        }
         const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({
           ref: "main", return_run_details: true,
           inputs: { job_id: jobId, drive_url: url, builtin: JSON.stringify(builtin), skills: JSON.stringify(zips) },
-        }) });
+        }) }).catch(async (e) => { if (khach) await boLuot(); throw e; });
         if (!r.ok && r.status !== 204) {
+          if (khach) await boLuot();
           const j = await r.json().catch(() => ({}));
           throw new HttpError(502, "Không gọi được máy edit: " + (j.message || r.status));
         }
         const runId = r.status === 200 ? ((await r.json().catch(() => ({}))).workflow_run_id ?? null) : null;
-        await admin.from("ev_luot").insert({ id: jobId, user_id: me.id, run_id: runId, drive_url: url,
-          skills: [...builtin, ...zips.map((z) => z.name)], status: "queued" });
-        return json({ job_id: jobId, run_id: runId });
+        if (khach) await admin.from("ev_luot").update({ run_id: runId }).eq("id", jobId);
+        else await admin.from("ev_luot").insert({ ...luot, run_id: runId });
+        return json({ job_id: jobId, run_id: runId, han_muc: khach ? await hanMuc(me.id) : null });
       }
 
       case "status": {
@@ -257,7 +307,7 @@ Deno.serve(async (req) => {
           job: await moJob({ ...job, status, video_url: video }),
           run: { status: run.status, conclusion: run.conclusion, started: run.run_started_at,
             updated: run.updated_at, html_url: isAdmin ? run.html_url : null },
-          steps, error,
+          steps, error, han_muc: khach && job.user_id === me.id && run.status === "completed" ? await hanMuc(me.id) : null,
         });
       }
 
@@ -274,10 +324,12 @@ Deno.serve(async (req) => {
         const { data: js } = await admin.from("ev_luot").select("user_id");
         const { data: dd } = await admin.from("ev_cai_dat").select("key").like("key", "duoc_dang:%").eq("value", "1");
         const dang = new Set((dd || []).map((x: any) => String(x.key).slice(10)));
+        const { data: kh } = await admin.from("nguoi_dung").select("id").eq("vai_tro", "khach");
+        const laKhach = new Set((kh || []).map((x: any) => x.id));
         const count: Record<string, number> = {};
         (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
         return json({ users: (users || []).map((x: any) =>
-          ({ ...x, approved: true, logged_in: false, jobs: count[x.id] || 0, duoc_dang: x.role === "admin" || dang.has(x.id) })) });
+          ({ ...x, approved: true, logged_in: false, jobs: count[x.id] || 0, khach: laKhach.has(x.id), duoc_dang: !laKhach.has(x.id) && (x.role === "admin" || dang.has(x.id)) })) });
       }
       case "admin_approve":
       case "admin_reset":

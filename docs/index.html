@@ -70,6 +70,8 @@
     background:linear-gradient(135deg,#C0392B,#6E1212);color:#fff;display:flex;gap:12px;justify-content:center;align-items:center;
     box-shadow:0 10px 30px rgba(192,57,43,.35)}
   .go:disabled{background:#3a3032;color:#b5a8a3;box-shadow:none;cursor:not-allowed}
+  .hanmuc{text-align:center;font-size:15px;margin:0 0 12px;color:var(--muted)}
+  .hanmuc.het{background:rgba(243,194,75,.14);border:1px solid #F3C24B;border-radius:16px;padding:14px;color:inherit;font-size:16.5px}
   .gohint{text-align:center;color:var(--muted);font-size:15px;margin:12px 0 18px}
   .empty{color:var(--muted);font-size:16px;line-height:1.55}
   .empty b{color:#ddd}
@@ -314,6 +316,7 @@ if(NHUNG) document.documentElement.classList.add('nhung');
     <p class="hint">Thêm skill bằng <b>tệp ZIP</b> (tối đa 50MB) hoặc <b>link Drive</b> (không giới hạn dung lượng). Skill đã thêm được lưu lại cho lần sau. Bấm ⭐ để đặt skill mặc định. Lần sau mở web, skill mặc định được chọn sẵn. Có thể chọn thêm nhiều skill cùng lúc.</p>
   </section>
 
+  <p class="hanmuc" id="hanmuc" role="status" hidden></p>
   <button class="go" id="go" disabled>
     <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/></svg>
     Edit Video Tự Động
@@ -377,6 +380,7 @@ let skills = [];
 let selected = new Set(LS.get('selected', null) || []);
 let pollTimer = null;
 let me = null, githubReady = false;
+let hanMuc = null; // 29/12/2026 (Di): vai Khách tối đa 2 video/ngày, máy chủ đếm và chặn; trang web chỉ hiện lại
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),3000)}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -519,7 +523,7 @@ async function enterApp(fresh, tries=0){
       }
       await api('claim', {device: deviceName()});
     }
-    me = r.profile; githubReady = r.github_ready;
+    me = r.profile; githubReady = r.github_ready; hanMuc = r.han_muc || null;
   }catch(e){
     if(e instanceof AuthErr) return;           // máy chủ đã báo hết phiên: đã hiện trang đăng nhập
     // Mạng chập chờn / máy chủ đang khởi động: KHÔNG đăng xuất, thử lại sau ít giây.
@@ -528,10 +532,11 @@ async function enterApp(fresh, tries=0){
   }
   $('#login').hidden = true; $('#app').hidden = false;
   $('#myname').textContent = me.display_name || me.email;
-  $('#myrole').textContent = me.role==='admin' ? 'Admin' : 'Người dùng';
+  $('#myrole').textContent = me.role==='admin' ? 'Admin' : me.khach ? 'Khách' : 'Người dùng';
+  $('#dadang').hidden = !!me.khach; // Khách chỉ edit + tải video, không đăng mạng xã hội
   $('#adminbox').hidden = me.role!=='admin';
   if(me.role==='admin') loadUsers();
-  validate(); renderHist(null); veDaDang();
+  validate(); renderHist(null); if(!me.khach) veDaDang();
   const job = LS.get('job', null);
   if(job && job.owner===me.id){ if(LS.get('job_status','')==='done') poll(); else startPoll(); }
   else if(job){ LS.set('job',null); LS.set('job_status',''); }
@@ -643,10 +648,13 @@ const DRIVE = /^https:\/\/(drive|docs)\.google\.com\/(drive\/(u\/\d+\/)?folders\
 function validate(){
   const ok = DRIVE.test($('#link').value.trim());
   const busy = LS.get('job_status','') === 'running';
-  $('#go').disabled = !ok || !githubReady || selected.size===0 || busy;
-  $('#gohint').textContent = !githubReady ? (me&&me.role==='admin' ? 'Cần dán mã kết nối GitHub ở mục Quản lý bên dưới' : 'Máy edit chưa sẵn sàng, báo Admin nha')
+  const het = !!(hanMuc && hanMuc.het);
+  $('#go').disabled = !ok || !githubReady || selected.size===0 || busy || het;
+  $('#hanmuc').hidden = !hanMuc; $('#hanmuc').classList.toggle('het', het && !busy);
+  if(hanMuc) $('#hanmuc').innerHTML = het && !busy ? '✅ <b>'+esc(hanMuc.bao)+'</b>' : `🎬 Hôm nay: <b>${hanMuc.da_dung}/${hanMuc.toi_da}</b> video`;
+  $('#gohint').textContent = het && !busy ? '' : !githubReady ? (me&&me.role==='admin' ? 'Cần dán mã kết nối GitHub ở mục Quản lý bên dưới' : 'Máy edit chưa sẵn sàng, báo Admin nha')
     : !ok ? 'Cần dán link Drive hợp lệ' : selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :
-    busy ? 'Đang edit video trước, chờ xíu nha' : `Sẵn sàng edit với ${selected.size} skill ✨`;
+    busy ? 'Đang edit video trước, chờ xíu nha' :  `Sẵn sàng edit với ${selected.size} skill ✨`;
 }
 $('#link').addEventListener('input', ()=>{ LS.set('link',$('#link').value.trim()); validate(); });
 
@@ -675,13 +683,15 @@ $('#go').onclick = async ()=>{
     const r = await api('dispatch', {drive_url: $('#link').value.trim(),
       builtin: chosen.filter(s=>s.builtin).map(s=>s.id.slice(2)), skills: zs});
     LS.set('job', {id: r.job_id, owner: me.id, skills: chosen.map(s=>s.name), t: Date.now()});
-    LS.set('job_status','running');
+    LS.set('job_status','running'); if(r.han_muc) hanMuc = r.han_muc;
     $('#link').value = ''; LS.set('link', ''); // gửi xong thì xoá link cho lần sau
     validate();
     $('#status').innerHTML = '<p class="empty">⏳ Đã gửi! Đang chờ máy edit nhận việc...</p>';
     startPoll();
     $('#status').scrollIntoView({behavior:'smooth',block:'start'});
-  }catch(err){ toast(err.message); $('#gohint').textContent = err.message; $('#go').disabled=false; }
+  }catch(err){ toast(err.message);
+    if(me && me.khach){ try{ hanMuc = (await api('me')).han_muc || null; }catch(e){} validate(); if(hanMuc && hanMuc.het) return; }
+    $('#gohint').textContent = err.message; $('#go').disabled=false; }
 };
 
 // ---------- trạng thái ----------
@@ -759,6 +769,7 @@ async function poll(){
       stopPoll();
       const ok = r.run.conclusion==='success';
       const was = LS.get('job_status','');
+      if(r.han_muc) hanMuc = r.han_muc;
       LS.set('job_status', ok?'done':'error'); validate();
       if(ok){ showResult({...job, xem_url: r.job.xem_url, bia_url: r.job.bia_url}, r.job.video_url); if(was==='running') notify('Video đã edit xong 🎉'); }
       else if(was==='running') notify('Edit video bị lỗi 😥');
@@ -866,6 +877,7 @@ function moChonBia({src, srcGoc, tDau, onLuu, onThuVien}){
 }
 async function veMxh(job){
   const box = $('#mxh'); if(!box) return;
+  if(me && me.khach){ box.hidden = true; return; }
   let r; try{ r = await api('mxh_kenh'); }catch(e){ box.innerHTML = '<p class="hen">Chưa tải được kênh: '+esc(e.message)+'</p>'; return; }
   if(r.duoc_dang === false){ // 29/12/2026 Di: chỉ người được chỉ định mới đăng đa nền tảng
     box.innerHTML = '<h4>🔒 Đăng lên mạng xã hội</h4><p class="hen">Phần này chỉ mở cho anh em được chỉ định. Bạn vẫn edit và tải video về bình thường nha.</p><div class="ds" id="mxhDs"></div>';
@@ -1177,10 +1189,10 @@ async function loadUsers(){
         li.querySelector('.no1').onclick = ()=>{ if(confirm('Từ chối và xoá đăng ký của '+x.email+'?')) act('admin_approve',{id:x.id, approve:false}, 'Đã từ chối'); };
         box.appendChild(li); continue;
       }
-      li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
+      li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${x.khach?' <small style="color:var(--gold)">Khách · 2 video/ngày</small>':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
         <div class="sub gm"></div>
         <div class="sub">${x.last_login?'🟢 Vào gần nhất '+fmtWhen(x.last_login):'⚪ Chưa vào lần nào'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div>
-        ${x.role==='admin'?'<div class="sub">📣 Admin luôn được đăng đa nền tảng</div>':`<label class="sub" style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer"><input type="checkbox" class="dangmxh" style="width:20px;height:20px;flex:none" ${x.duoc_dang?'checked':''}> 📣 Được đăng đa nền tảng</label>`}</div>
+        ${x.khach?'':x.role==='admin'?'<div class="sub">📣 Admin luôn được đăng đa nền tảng</div>':`<label class="sub" style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer"><input type="checkbox" class="dangmxh" style="width:20px;height:20px;flex:none" ${x.duoc_dang?'checked':''}> 📣 Được đăng đa nền tảng</label>`}</div>
         ${!self&&x.logged_in?'<button class="reset btn s" style="flex:none;padding:10px 12px;font-size:14px">🔄 Reset</button>':''}</div>`+
         (self?'':`<details><summary>Thêm tuỳ chọn</summary><div class="acts" style="margin-top:8px"><button class="ren">✏️ Đổi tên</button>
           <select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
@@ -1246,7 +1258,7 @@ function notify(msg){
   await enterApp();
   // kiểm tra định kỳ: máy này còn là thiết bị đang đăng nhập không
   const check = async ()=>{ if(!me || document.hidden) return;
-    try{ const r = await api('me'); if(r.other_device || !r.session_claimed){ notify('Máy này đã bị đăng xuất'); await kick(); } }catch(e){} };
+    try{ const r = await api('me'); if(me && me.khach){ hanMuc = r.han_muc || null; validate(); } if(r.other_device || !r.session_claimed){ notify('Máy này đã bị đăng xuất'); await kick(); } }catch(e){} };
   setInterval(check, 30000);
   document.addEventListener('visibilitychange', check);
 })();
