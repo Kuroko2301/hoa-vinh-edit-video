@@ -380,6 +380,8 @@ let skills = [];
 let selected = new Set(LS.get('selected', null) || []);
 let pollTimer = null;
 let me = null, githubReady = false;
+let moLuc = Date.parse('2027-01-01T00:00:00+07:00'), choMo = null; // 29/12/2026 (Di): nút edit chỉ mở từ 0:00 01/01/2027, mọi vai trò; giờ lấy theo máy chủ (con_cho)
+const chuaMo = ()=> Date.now() < moLuc;
 let hanMuc = null; // 29/12/2026 (Di): vai Khách tối đa 2 video/ngày, máy chủ đếm và chặn; trang web chỉ hiện lại
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),3000)}
@@ -524,6 +526,7 @@ async function enterApp(fresh, tries=0){
       await api('claim', {device: deviceName()});
     }
     me = r.profile; githubReady = r.github_ready; hanMuc = r.han_muc || null;
+    if(typeof r.con_cho === 'number') moLuc = Date.now() + r.con_cho;
   }catch(e){
     if(e instanceof AuthErr) return;           // máy chủ đã báo hết phiên: đã hiện trang đăng nhập
     // Mạng chập chờn / máy chủ đang khởi động: KHÔNG đăng xuất, thử lại sau ít giây.
@@ -649,8 +652,11 @@ function validate(){
   const ok = DRIVE.test($('#link').value.trim());
   const busy = LS.get('job_status','') === 'running';
   const het = !!(hanMuc && hanMuc.het);
-  $('#go').disabled = !ok || !githubReady || selected.size===0 || busy || het;
-  $('#hanmuc').hidden = !hanMuc; $('#hanmuc').classList.toggle('het', het && !busy);
+  const cho = chuaMo();
+  clearTimeout(choMo); if(cho) choMo = setTimeout(validate, Math.min(moLuc - Date.now() + 300, 3600e3)); // đúng giờ tự mở, không cần tải lại
+  $('#go').disabled = cho || !ok || !githubReady || selected.size===0 || busy || het;
+  $('#hanmuc').hidden = !hanMuc && !cho; $('#hanmuc').classList.toggle('het', cho || het && !busy);
+  if(cho){ $('#hanmuc').innerHTML = '🔒 <b>Edit Video Tự Động mở vào ngày 01/01/2027</b>'; $('#gohint').textContent = 'Bạn chờ thêm chút nha!'; return; }
   if(hanMuc) $('#hanmuc').innerHTML = het && !busy ? '✅ <b>'+esc(hanMuc.bao)+'</b>' : `🎬 Hôm nay: <b>${hanMuc.da_dung}/${hanMuc.toi_da}</b> video`;
   $('#gohint').textContent = het && !busy ? '' : !githubReady ? (me&&me.role==='admin' ? 'Cần dán mã kết nối GitHub ở mục Quản lý bên dưới' : 'Máy edit chưa sẵn sàng, báo Admin nha')
     : !ok ? 'Cần dán link Drive hợp lệ' : selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :

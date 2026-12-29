@@ -47,6 +47,9 @@ const CHUA_DUOC_DANG = "Đăng đa nền tảng chỉ dành cho anh em được 
 
 // 29/12/2026 (Di): vai Khách (nguoi_dung.vai_tro = "khach") chỉ dùng Edit video, tối đa 2 video/ngày theo giờ Việt Nam.
 // Lượt bị lỗi / bị huỷ không tính. Câu báo hết lượt trả mã 429 để trang web không khoá cả Edit video.
+// 29/12/2026 (Di): nút Edit Video Tự Động chỉ chạy từ 0:00 01/01/2027 giờ Việt Nam, mọi vai trò kể cả Admin và Khách.
+const MO_EDIT = Date.parse("2027-01-01T00:00:00+07:00");
+const CHUA_MO = "Edit Video Tự Động bắt đầu từ ngày 01/01/2027, bạn chờ thêm chút nha!";
 const KHACH_TOI_DA = 2;
 const dauNgayVN = () => new Date(Math.floor((Date.now() + 7 * 3600e3) / 86400e3) * 86400e3 - 7 * 3600e3).toISOString();
 const HET_LUOT = `Bạn đã xong ${KHACH_TOI_DA} video ngày hôm nay rồi. Mai quay lại edit tiếp nha!`;
@@ -151,7 +154,7 @@ Deno.serve(async (req) => {
       case "me": {
         await admin.from("ev_ho_so").update({ last_login: new Date().toISOString() }).eq("id", me.id);
         return json({ profile: { ...me, approved: true }, github_ready: !!(await setting("github_token")),
-          han_muc: khach ? await hanMuc(me.id) : null,
+          han_muc: khach ? await hanMuc(me.id) : null, con_cho: Math.max(0, MO_EDIT - Date.now()),
           hv: true, session_claimed: true, other_device: false, same_browser: false });
       }
       case "claim":
@@ -209,6 +212,7 @@ Deno.serve(async (req) => {
       }
 
       case "dispatch": {
+        if (Date.now() < MO_EDIT) throw new HttpError(429, CHUA_MO);
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
         if (khach) { const h = await hanMuc(me.id); if (h.het) throw new HttpError(429, h.bao); }
