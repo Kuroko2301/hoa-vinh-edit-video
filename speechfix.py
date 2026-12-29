@@ -19,7 +19,7 @@ HALLUCINATIONS = [
 
 # (mẫu, thay bằng). Mẫu khớp trên chuỗi chữ thường đã nối bằng dấu cách, theo ranh giới chữ.
 COMMON_FIXES = [
-    (r"bàn dao", "bàn giao"), (r"giao nhà|dao nhà", "giao nhà"), (r"nồi thấp|nội thấp|nồi thất", "nội thất"),
+    (r"chợ thân hương", "chợ Tân Hương"), (r"bàn dao", "bàn giao"), (r"giao nhà|dao nhà", "giao nhà"), (r"nồi thấp|nội thấp|nồi thất", "nội thất"),
     (r"cút thép|cuốc thép|cóc thép", "cốt thép"), (r"bê tông cút", "bê tông cốt"),
     (r"(một|1) (rạch|trạch|chệt|tệt|trật)", r"\1 trệt"),
     (r"(nhìn|nhĩnh|nhính|nhịnh) (\d+(?:[.,]\d+)? (?:đồng|tỷ|tỉ))", r"nhỉnh \2"),
