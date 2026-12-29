@@ -1196,7 +1196,8 @@ async function loadUsers(){
         const sel = li.querySelector('.role'); sel.value = x.role;
         sel.onchange = ()=>act('admin_update',{id:x.id, role:sel.value}, 'Đã đổi vai trò');
         li.querySelector('.lock').onclick = ()=>act('admin_update',{id:x.id, active:!x.active}, x.active?'Đã khoá':'Đã mở khoá');
-        li.querySelector('.del').onclick = ()=>{ if(confirm('Bỏ quyền Edit video của '+x.email+'? (Tài khoản Hoa Vinh City vẫn giữ nguyên)')) act('admin_delete',{id:x.id},'Đã bỏ quyền'); };
+        li.querySelector('.del').onclick = ()=>{ if(confirm('Bỏ quyền Edit video của '+x.email+'? (Tài khoản Hoa Vinh City vẫn giữ nguyên)')) // từ 01/01/2027 mở cho cả nhà (cron hoa-vinh-mo-edit-video tự thêm dòng) → bỏ quyền = khoá, xoá dòng là tự có lại
+          Date.now() >= Date.parse('2027-01-01T00:00:00+07:00') ? act('admin_update',{id:x.id, active:false, duoc_dang:false},'Đã bỏ quyền') : act('admin_delete',{id:x.id},'Đã bỏ quyền'); };
       }
       box.appendChild(li);
     }
