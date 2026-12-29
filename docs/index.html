@@ -867,6 +867,10 @@ function moChonBia({src, srcGoc, tDau, onLuu, onThuVien}){
 async function veMxh(job){
   const box = $('#mxh'); if(!box) return;
   let r; try{ r = await api('mxh_kenh'); }catch(e){ box.innerHTML = '<p class="hen">Chưa tải được kênh: '+esc(e.message)+'</p>'; return; }
+  if(r.duoc_dang === false){ // 29/12/2026 Di: chỉ người được chỉ định mới đăng đa nền tảng
+    box.innerHTML = '<h4>🔒 Đăng lên mạng xã hội</h4><p class="hen">Phần này chỉ mở cho anh em được chỉ định. Bạn vẫn edit và tải video về bình thường nha.</p><div class="ds" id="mxhDs"></div>';
+    dsMxh(job); return;
+  }
   const gio = LS.get('gio_dang', null) || r.gio_dang || '19:00';
   const chon = new Set(LS.get('mxh_chon', null) || (r.kenh||[]).filter(k=>k.trang_thai==='hoat_dong').map(k=>k.id));
   const theoNT = {}; (r.kenh||[]).forEach(k=>{ (theoNT[k.nen_tang] = theoNT[k.nen_tang] || []).push(k); });
@@ -1175,7 +1179,8 @@ async function loadUsers(){
       }
       li.innerHTML = `<div class="top"><div><div class="em"><span class="nm"></span>${x.role==='admin'?' 👑':''}${self?' <small style="color:var(--muted);font-weight:400">(bạn)</small>':''}</div>
         <div class="sub gm"></div>
-        <div class="sub">${x.last_login?'🟢 Vào gần nhất '+fmtWhen(x.last_login):'⚪ Chưa vào lần nào'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div></div>
+        <div class="sub">${x.last_login?'🟢 Vào gần nhất '+fmtWhen(x.last_login):'⚪ Chưa vào lần nào'}${x.active?'':' · 🔒 đã khoá'} · ${x.jobs} video</div>
+        ${x.role==='admin'?'<div class="sub">📣 Admin luôn được đăng đa nền tảng</div>':`<label class="sub" style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer"><input type="checkbox" class="dangmxh" style="width:20px;height:20px;flex:none" ${x.duoc_dang?'checked':''}> 📣 Được đăng đa nền tảng</label>`}</div>
         ${!self&&x.logged_in?'<button class="reset btn s" style="flex:none;padding:10px 12px;font-size:14px">🔄 Reset</button>':''}</div>`+
         (self?'':`<details><summary>Thêm tuỳ chọn</summary><div class="acts" style="margin-top:8px"><button class="ren">✏️ Đổi tên</button>
           <select class="role"><option value="user">Người dùng</option><option value="admin">Admin</option></select>
@@ -1184,6 +1189,8 @@ async function loadUsers(){
       li.querySelector('.gm').textContent = x.email;
       const rs = li.querySelector('.reset');
       if(rs) rs.onclick = ()=>{ if(confirm('Reset đăng nhập của '+(x.display_name||x.email)+'?\nMáy cũ ('+(x.device_name||'không rõ')+') sẽ bị đăng xuất, người này đăng nhập lại ở máy mới được.')) act('admin_reset',{id:x.id},'Đã reset đăng nhập ✓'); };
+      const dm = li.querySelector('.dangmxh');
+      if(dm) dm.onchange = ()=>act('admin_update',{id:x.id, duoc_dang:dm.checked}, (dm.checked?'Đã mở đăng đa nền tảng cho ':'Đã tắt đăng đa nền tảng của ')+(x.display_name||x.email));
       if(!self){
         li.querySelector('.ren').onclick = ()=>{ const n = prompt('Tên mới cho '+x.email, x.display_name||''); if(n!==null) act('admin_update',{id:x.id, display_name:n.trim()}, 'Đã đổi tên'); };
         const sel = li.querySelector('.role'); sel.value = x.role;

@@ -40,6 +40,11 @@ async function gh(path: string, init: RequestInit = {}) {
   });
 }
 
+// 29/12/2026 (Di): đăng đa nền tảng chỉ dành cho người được chỉ định. Quyền = dòng "duoc_dang:<id>" trong ev_cai_dat; Admin luôn được.
+// Câu báo KHÔNG dùng chữ "khoá"/"mở": trang web thấy 403 có 2 chữ đó sẽ khoá luôn cả Edit video.
+const duocDang = async (p: any) => p.role === "admin" || (await setting("duoc_dang:" + p.id)) === "1";
+const CHUA_DUOC_DANG = "Đăng đa nền tảng chỉ dành cho anh em được chỉ định. Bạn nhờ Admin thêm tên giúp nha.";
+
 const MXH = ["facebook_page", "instagram", "threads", "youtube"];
 
 // ---------- 19/12/2026: video thành phẩm cất ở kho kín Cloudflare R2 (ev/<job>.mp4, -bia.jpg, -xem.mp4) ----------
@@ -267,10 +272,12 @@ Deno.serve(async (req) => {
         needAdmin();
         const { data: users } = await admin.from("ev_ho_so").select("*").order("created_at");
         const { data: js } = await admin.from("ev_luot").select("user_id");
+        const { data: dd } = await admin.from("ev_cai_dat").select("key").like("key", "duoc_dang:%").eq("value", "1");
+        const dang = new Set((dd || []).map((x: any) => String(x.key).slice(10)));
         const count: Record<string, number> = {};
         (js || []).forEach((x: any) => { count[x.user_id] = (count[x.user_id] || 0) + 1; });
         return json({ users: (users || []).map((x: any) =>
-          ({ ...x, approved: true, logged_in: false, jobs: count[x.id] || 0 })) });
+          ({ ...x, approved: true, logged_in: false, jobs: count[x.id] || 0, duoc_dang: x.role === "admin" || dang.has(x.id) })) });
       }
       case "admin_approve":
       case "admin_reset":
@@ -297,8 +304,16 @@ Deno.serve(async (req) => {
         if (body.role === "admin" || body.role === "user") patch.role = body.role;
         if (typeof body.active === "boolean") patch.active = body.active;
         if (typeof body.display_name === "string") patch.display_name = body.display_name.slice(0, 60);
-        const { error } = await admin.from("ev_ho_so").update(patch).eq("id", id);
-        if (error) throw new HttpError(500, error.message);
+        if (Object.keys(patch).length) {
+          const { error } = await admin.from("ev_ho_so").update(patch).eq("id", id);
+          if (error) throw new HttpError(500, error.message);
+        }
+        if (typeof body.duoc_dang === "boolean") {
+          const { data: p } = await admin.from("ev_ho_so").select("id").eq("id", id).maybeSingle();
+          if (!p) throw new HttpError(404, "Không tìm thấy người này.");
+          const { error } = await admin.from("ev_cai_dat").upsert({ key: "duoc_dang:" + p.id, value: body.duoc_dang ? "1" : "0", updated_at: new Date().toISOString() });
+          if (error) throw new HttpError(500, error.message);
+        }
         return json({ ok: true });
       }
       case "admin_delete": {
@@ -308,6 +323,7 @@ Deno.serve(async (req) => {
         if (id === me.id) throw new HttpError(400, "Không tự xoá chính mình được.");
         const { error } = await admin.from("ev_ho_so").delete().eq("id", id);
         if (error) throw new HttpError(500, error.message);
+        await admin.from("ev_cai_dat").delete().eq("key", "duoc_dang:" + id);
         return json({ ok: true });
       }
       case "admin_settings": {
@@ -326,12 +342,14 @@ Deno.serve(async (req) => {
       }
       // ---------- Đăng lên mạng xã hội (dùng robot đăng bài sẵn có của Hoa Vinh City) ----------
       case "mxh_kenh": {
+        if (!(await duocDang(me))) return json({ duoc_dang: false, kenh: [] });
         const { data } = await admin.from("kenh_mxh").select("id,nen_tang,ten_kenh,trang_thai")
           .eq("chu_so_huu_id", me.id).in("nen_tang", MXH).order("id");
-        return json({ kenh: data || [], gio_dang: await setting("gio_dang:" + me.id) });
+        return json({ duoc_dang: true, kenh: data || [], gio_dang: await setting("gio_dang:" + me.id) });
       }
 
       case "dang_mxh": {
+        if (!(await duocDang(me))) throw new HttpError(403, CHUA_DUOC_DANG);
         const { data: job } = await admin.from("ev_luot").select("*").eq("id", String(body.job_id)).maybeSingle();
         if (!job || job.user_id !== me.id) throw new HttpError(404, "Không tìm thấy video này.");
         if (job.status !== "done" || !job.video_url) throw new HttpError(400, "Video chưa edit xong.");
