@@ -908,6 +908,9 @@ def plan_cuts(words, total, cfg, log):
         import speechfix
         if c.get("retakes", True):
             rt = speechfix.find_retakes(kept, stutter=bool(c.get("stutter")))
+            if c.get("stutter"):
+                in_rt = {k for _, _, i0, i1 in rt for k in range(i0, i1)}
+                rt = sorted(rt + [x for x in speechfix.say_again(kept) if not in_rt & set(range(x[2], x[3]))])
             if rt:
                 drop_idx = set()
                 for t0, t1, i0, i1 in rt:

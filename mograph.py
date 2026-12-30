@@ -69,7 +69,7 @@ def find_points(words, highlights, facts=None, every=False):
     m = re.search(r"\d\s*trệt|\d\s*tầng|\d\s*lầu", low)
     if m and (facts.get("structure") or facts.get("floors") or last_of(highlights, "floors")):
         add("mg_floors", m.start())
-    m = re.search(r"công nhận|" + NUM + r"\s*(?:m2|m²|mét vuông)(?!\s*\w*\s*triệu)|ngang\s*\d", low)
+    m = re.search(r"công nhận|" + r"(?<!triệu )(?<!trên )(?<!mỗi )" + NUM + r"\s*(?:m2|m²|mét vuông)(?!\s*\w*\s*triệu)|ngang\s*\d", low)
     if m and (facts.get("dims") or area):
         add("mg_dims", m.start())
     prices = [mm for mm in re.finditer(r"(chủ chào|chủ trào|chào|giá)[^.?!]{0,16}?\d+(?:[.,]\d+)?\s*(?:tỷ|tỉ|đồng)", low)]
@@ -79,7 +79,7 @@ def find_points(words, highlights, facts=None, every=False):
     if every:   # skill cần đủ vị trí, diện tích, kết cấu, giá: ghi mọi lần nhắc, lần đầu vướng tiêu đề thì dùng lần sau
         have = {(p["kind"], round(p["t"], 2)) for p in pts}
         pats = [("mg_floors", r"\d\s*trệt|\d\s*tầng|\d\s*lầu|kết cấu", facts.get("floors") or last_of(highlights, "floors")),
-                ("mg_dims", r"diện tích|công nhận|" + NUM + r"\s*(?:m2|m²|mét vuông)(?!\s*\w*\s*triệu)|ngang\s*\d",
+                ("mg_dims", r"diện tích|công nhận|" + r"(?<!triệu )(?<!trên )(?<!mỗi )" + NUM + r"\s*(?:m2|m²|mét vuông)(?!\s*\w*\s*triệu)|ngang\s*\d",
                  facts.get("dims") or area),
                 ("mg_price", NUM + r"\s*(?:tỷ|tỉ|đồng)\b", price_v)]
         names = [n for n in (facts.get("street"), facts.get("ward"), facts.get("district")) if n and not str(n).isdigit()]

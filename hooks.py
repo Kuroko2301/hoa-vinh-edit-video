@@ -147,7 +147,7 @@ def facts_for_hook(words, highlights, facts=None):
         ok["front"] = dict(base)
     if "CĂN GÓC" in strong:
         ok["corner"] = dict(base)
-    if re.search(r"đang xây|bê tông cốt thép|tiến độ xây", low):
+    if re.search(r"đang (?:được )?xây|đang hoàn thiện|tiến độ xây", low):
         ok["building"] = dict(base)
     if "DÒNG TIỀN" in strong:
         ok["cashflow"] = dict(base)

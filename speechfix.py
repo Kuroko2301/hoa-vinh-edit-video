@@ -170,6 +170,22 @@ def find_retakes(words, min_len=3, max_span=6.0, stutter=False):
     return cuts
 
 
+def say_again(words):
+    """Câu chữa lời "(để) mình nói lại": thừa trong video, bỏ. Trả về như find_retakes."""
+    toks = [_core(w["w"]) for w in words]
+    out = []
+    for i in range(1, len(toks) - 1):
+        if toks[i:i + 2] != ["nói", "lại"] or toks[i - 1] not in ("mình", "em", "vinh", "tôi", "anh"):
+            continue
+        if i + 2 < len(toks) and toks[i + 2] in ("với", "cho", "chuyện"):   # "em nói lại với chủ nhà"
+            continue
+        a = i - 1
+        while a > 0 and toks[a - 1] in ("để", "cho"):
+            a -= 1
+        out.append((words[a]["s"], words[i + 1]["e"] + 0.04, a, i + 2))
+    return out
+
+
 def stretched(words, max_syl=0.62):
     """Chữ bị kéo dài bất thường (thường là dính "ờ..."/"à..." hoặc ngập ngừng): trả về
     [(t_cắt_từ, t_cắt_tới)] = phần đuôi thừa của chữ đó."""
