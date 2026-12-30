@@ -154,20 +154,26 @@ def place_lines(highlights):
     return (st.upper(), sub.upper()) if st else ((sub.upper(), "") if sub else None)
 
 
-def _fill_must(out, mcfg, title_end, end_lim, gap, blocked):
-    """Ý bắt buộc mà người nói không nhắc (hoặc nhắc lúc tiêu đề đang hiện): đặt vào chỗ trống đầu tiên sau tiêu đề."""
+def _fill_must(out, mcfg, title_end, end_lim, gap, blocked, points=()):
+    """Ý bắt buộc mà người nói không nhắc (hoặc nhắc lúc tiêu đề / thẻ khác đang hiện): đặt ngay sau
+    lần nhắc nếu trễ không quá 3s, không thì vào chỗ trống đầu tiên sau tiêu đề."""
     L = float(mcfg.get("duration", 2.8))
     for kind in mcfg.get("must") or []:
         if any(q["kind"] == kind for q in out):
             continue
-        t = title_end + 0.3
-        while t + L <= end_lim:
-            hit = [q["t1"] for q in out if t < q["t1"] + gap and t + L > q["t0"] - gap] + \
-                  [b for a, b in blocked if t < b and t + L > a]
-            if not hit:
-                out.append({"kind": kind, "t": t, "t0": round(t, 3), "t1": round(t + L, 3)})
+        tries = [(p["t"], p["t"] + 3.0) for p in points if p["kind"] == kind and p["t"] >= title_end]
+        for t, late in tries + [(title_end + 0.3, end_lim)]:
+            ok = False
+            while t + L <= end_lim and t <= late:
+                hit = [q["t1"] for q in out if t < q["t1"] + gap and t + L > q["t0"] - gap] + \
+                      [b for a, b in blocked if t < b and t + L > a]
+                if not hit:
+                    out.append({"kind": kind, "t": t, "t0": round(t, 3), "t1": round(t + L, 3)})
+                    ok = True
+                    break
+                t = max(hit) + gap + 0.05
+            if ok:
                 break
-            t = max(hit) + gap + 0.05
 
 
 def schedule(points, title_end, form_t, duration, mcfg, ecfg, blocked=()):
@@ -216,7 +222,7 @@ def schedule(points, title_end, form_t, duration, mcfg, ecfg, blocked=()):
         else:
             seen.add((p.get("top", ""), p.get("main", "")))
     if mg_on and mcfg.get("must"):
-        _fill_must(out, mcfg, title_end, end_lim, max(gap, 0.6), blocked)
+        _fill_must(out, mcfg, title_end, end_lim, max(gap, 0.6), blocked, points)
     out.sort(key=lambda x: x["t0"])
     return out
 
