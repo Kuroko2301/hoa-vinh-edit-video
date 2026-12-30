@@ -238,7 +238,10 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     used = {}
     out = []
 
-    def clip_for(lab_list, need=thr, lap=0.15):
+    def clip_for(lab_list, need=thr, lap=None):
+        # "strict": ưu tiên hẳn cảnh chưa dùng (đỡ lặp), nhưng vẫn cho dùng lại nếu chỉ cảnh đó khớp lời
+        raw = bl.get("strict") and lap is None
+        lap = lap if lap is not None else 0.35 if raw else 0.15
         best, bs = None, -1.0
         for i, (f, fi) in enumerate(fillers):
             sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
@@ -246,6 +249,8 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
                 sc = -99.0
             if sc > bs:
                 best, bs = i, sc
+        if raw and best is not None:
+            bs += lap * used.get(fillers[best][0], 0)
         return (best, bs) if best is not None and bs >= need else (None, bs)
 
     def add(i, t, L):
