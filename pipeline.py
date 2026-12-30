@@ -711,6 +711,55 @@ def gdown_call(fn, **kw):
     return fn(**kw)
 
 
+DRIVE_WAITS = (5, 15, 40)   # giây chờ trước mỗi lần tải lại khi Google Drive từ chối tạm thời
+
+
+def _drive_direct(file_id, path):
+    """Đường tải thứ hai: máy chủ tải thẳng của Google (gdown đi qua trang drive.google.com)."""
+    import urllib.request
+    url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+    part = path + ".part"
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r:
+            if r.headers.get("Content-Type", "").startswith("text/html"):
+                raise RuntimeError("Google trả về trang báo lỗi thay vì tệp")
+            size = r.headers.get("Content-Length")
+            with open(part, "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+        if size and os.path.getsize(part) != int(size):
+            raise RuntimeError("tệp tải về bị thiếu")
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return path
+
+
+def fetch_drive_file(file_id, path, log, waits=DRIVE_WAITS):
+    """Tải 1 tệp Drive. Google hay từ chối tạm thời dù quyền đúng, nên lỗi thì chờ rồi thử lại,
+    xen kẽ 2 đường tải. Trả về True nếu tải được."""
+    import time
+    import gdown
+    name = os.path.basename(path)
+    for n in range(len(waits) + 1):
+        if n:
+            time.sleep(waits[n - 1])
+        try:
+            if n % 2:
+                _drive_direct(file_id, path)
+            else:
+                gdown_call(gdown.download, id=file_id, output=path, quiet=True, use_cookies=False)
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                if n:
+                    log(f"Tải lại được '{name}' ở lần {n + 1}")
+                return True
+            why = "không có tệp"
+        except Exception as e:  # noqa: BLE001
+            why = " ".join(str(e).split())[:160]
+        log(f"Chưa tải được '{name}' (lần {n + 1}/{len(waits) + 1}): {why}")
+    return False
+
+
 def download_drive(url, dest, log):
     """Tải từ Drive. Trả về (danh sách tệp, voice hoặc None, danh sách cảnh trám hoặc None)."""
     import gdown
@@ -736,14 +785,24 @@ def download_drive(url, dest, log):
         if not want:
             raise RuntimeError("Thư mục Drive không có video / ảnh nào.")
         log(f"Thư mục để chung (không có thư mục 'Video review'): tải {len(want)} tệp, tự chọn video review")
-    got = []
+    got, missed = [], []
+    # Chỉ cảnh trám trong Source được phép thiếu. Video review và tin đăng (giá, diện tích) thì bắt buộc.
+    optional = set(plan[1]) if plan else set()
     for rel in want:
         it = items[rel]
         os.makedirs(os.path.dirname(it.local_path), exist_ok=True)
-        out = gdown_call(gdown.download, id=it.id, output=it.local_path, quiet=True, use_cookies=False)
-        if not out:
-            raise RuntimeError(f"Không tải được tệp '{rel}'. Kiểm tra quyền chia sẻ.")
-        got.append(it.local_path)
+        # đã có tệp hỏng hẳn thì các tệp sau chờ ngắn hơn, khỏi kéo dài cả lượt
+        if fetch_drive_file(it.id, it.local_path, log, DRIVE_WAITS[:1] if missed else DRIVE_WAITS):
+            got.append(it.local_path)
+            continue
+        missed.append(rel)
+        if rel not in optional or len(missed) == len(optional):
+            raise RuntimeError(f"Google Drive chưa cho tải tệp '{os.path.basename(rel)}' (máy đã thử nhiều lần). "
+                               "Bạn đợi vài phút rồi bấm edit lại nha. Nếu vẫn lỗi, kiểm tra thư mục Drive đã mở "
+                               "quyền 'Bất kỳ ai có đường liên kết' chưa.")
+    if missed:
+        plan = (plan[0], [r for r in plan[1] if r not in missed], plan[2])
+        log(f"Bỏ qua {len(missed)} cảnh trám không tải được: " + ", ".join(os.path.basename(r) for r in missed))
     log(f"Đã tải {len(got)} tệp từ Drive")
     if plan:
         return (got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
