@@ -193,6 +193,8 @@ def find_fixes(words, F, vcfg):
                 and float(sp["vals"][0]).is_integer():
             continue
         sp = dict(sp, truth=t, text=say(sp["kind"], t, vcfg.get("price_style", "short")))
+        if sp["kind"] == "price" and "đồng" in sp["said"].lower() and "triệu" not in sp["text"]:
+            sp["text"] = sp["text"].replace("tỷ", "đồng", 1)   # người nói quen "7 đồng 6": đọc lại "7 đồng 5"
         if sp["kind"] == "length" and sp["said"].lower().startswith("sâu"):   # giữ đúng chữ người nói dùng
             sp["text"] = sp["text"].replace("dài", "sâu", 1)
         fixes.append(sp)
@@ -354,24 +356,54 @@ def _words_to_digits(t):
     return " ".join(out)
 
 
+_BIA = re.compile(r"subscribe|đăng ký kênh|cảm ơn các bạn|hẹn gặp lại|ghiền mì gõ|theo dõi", re.I)
+
+
 def _verify(audio, fx, check):
     """Nghe lại đoạn đã ghép (kèm vài giây trước/sau) xem có đúng số mới không."""
     c0, c1 = fx.get("ctx") or (fx["t0"] - 1.5, fx["room"] + 1.5)
-    a0 = max(0, int(c0 * SR))
-    a1 = min(len(audio), int(c1 * SR))
-    mono = audio[a0:a1].mean(1)
-    try:
-        import soxr
-        a16 = soxr.resample(mono, SR, 16000).astype(np.float32)
-    except Exception:  # noqa: BLE001
-        a16 = mono[::3].astype(np.float32)
-    try:
-        heard = check(a16) or ""
-    except Exception:  # noqa: BLE001
-        return True
+    heard = ""
+    # Whisper có lúc bịa câu "subscribe kênh" cho đoạn ngắn: đổi điểm bắt đầu rồi nghe lại, đừng vội chê giọng
+    for d0, d1 in ((0.0, 0.0), (-0.7, 0.4), (0.8, 0.0)):
+        a0 = max(0, int(min(c0 + d0, fx["t0"] - 0.3) * SR))
+        a1 = min(len(audio), int((c1 + d1) * SR))
+        mono = audio[a0:a1].mean(1)
+        try:
+            import soxr
+            a16 = soxr.resample(mono, SR, 16000).astype(np.float32)
+        except Exception:  # noqa: BLE001
+            a16 = mono[::3].astype(np.float32)
+        try:
+            heard = check(a16) or ""
+        except Exception:  # noqa: BLE001
+            return True
+        if heard.strip() and not _BIA.search(heard):
+            break
     fx["heard"] = heard.strip()
     heard = _words_to_digits(heard)
+    if not fx.get("next_num") and _stray(heard, fx["text"]):   # "7 tỷ 5 6 thôi": còn sót số cũ
+        return False
     return all(_heard_ok(heard, p) for p in fx.get("parts") or [fx])
+
+
+def _stray(heard, text):
+    """Ngay sau con số mới còn nghe thấy 1 con số lạ = tiếng cũ chưa bị che hết."""
+    nums = re.findall(r"\d+", text)
+    if not nums:
+        return False
+    pat = r"(?<!\d)" + r"\D{0,9}".join(nums[-2:]) + r"(?!\d)(?:\s*(?:tỷ|tỉ|đồng|mét vuông|m2|m²|mét|m|tầng|phòng ngủ))*[\s,.]+\d"
+    return bool(re.search(pat, heard.lower()))
+
+
+def _longer(fx, words):
+    """Bản đọc dài thêm 1 chữ ("7 tỷ 5" -> "7 tỷ 5 thôi"): mốc giữa 2 chữ nói liền hay lệch, thay luôn chữ sau
+    thì không còn sót đuôi số cũ, mà máy đọc câu dài cũng rõ hơn. Trả về None nếu chữ sau không nói liền."""
+    j = fx["i1"] + 1
+    if j >= len(words) or re.search(r"[,.!?…]$", words[fx["i1"]]["w"]) or re.search(r"\d", words[j]["w"]) \
+            or words[j]["s"] - words[fx["i1"]]["e"] > 0.12:
+        return None
+    w = words[j]["w"].strip().strip(",.!?…")
+    return dict(fx, i1=j, text=f"{fx['text']} {w}", said=f"{fx['said']} {w}")
 
 
 def _heard_ok(heard, fx):
@@ -426,12 +458,14 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
         # giữa chữ làm Whisper bịa ra câu "subscribe kênh". Dừng trước chữ có cùng con số để không nhận nhầm.
         nums = set(re.findall(r"\d+", fx["text"]))
         a, b = fx["i0"], fx["i1"]
+        b0 = b
         while a > 0 and t0 - words[a - 1]["s"] < 3.2 and not nums & set(re.findall(r"\d+", words[a - 1]["w"])):
             a -= 1
         while b + 1 < len(words) and words[b + 1]["e"] - t1 < 3.2 \
                 and not nums & set(re.findall(r"\d+", words[b + 1]["w"])):
             b += 1
         fx.update(t0=t0, t1=t1, room=max(t1, nxt - 0.03),
+                  next_num=b0 + 1 < len(words) and bool(re.search(r"\d", words[b0 + 1]["w"])),
                   ctx=(words[a]["s"] - 0.03, max(words[b]["e"], nxt - 0.03) + 0.05))
 
     for fx in fixes:
@@ -445,9 +479,13 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
     tries = max(1, int(vcfg.get("tries", 5)))
     todo = list(fixes)
     while todo:
-        fx = todo.pop(0)
+        first = todo.pop(0)
+        longer = _longer(first, words)
+        if longer:
+            place(longer)
         best = None
         for k in range(tries):
+            fx = longer if longer and k % 2 == 0 else first   # xen kẽ bản dài hơn 1 chữ và bản gốc
             try:
                 gen = _trim_silence(synth(fx["text"], ref))
             except Exception as e:  # noqa: BLE001
@@ -460,6 +498,8 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
             if ok:
                 best = (patched, L)
                 break
+        if best is None:
+            fx = first if first.get("heard") or not longer else dict(first, heard=longer.get("heard", ""))
         if best is None and fx.get("parts"):   # cả câu không được thì thử từng số
             for p in fx["parts"]:
                 place(p)
