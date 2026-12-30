@@ -242,6 +242,56 @@ def _pattern_like(txt, bh, y1, H, kind="house"):
     return bh > 0.055 * H and y1 > 0.78 * H
 
 
+_GIA_K = re.compile(r"^\d{1,3}\s*[Kk]$")
+_NAM = re.compile(r"^[A-Z]{0,5}(1[89]\d\d|20[0-3]\d)$")   # kể cả "E1906" đọc dính chữ SINCE
+
+
+def _not_private(txt, box, items, heads):
+    """Chữ có số nhưng không phải thông tin riêng tư (căn Trương Hoàng Thanh 30/12): giá "25K" trên bảng quán,
+    năm "SINCE 1906" thêu trên nón người nói, mã trạm điện "CHOF162902 / 000034" trên cột."""
+    t = re.sub(r"\s+", "", txt or "")
+    x0, y0, x1, y1 = box
+    h = y1 - y0
+    if _GIA_K.match(t):
+        # biển số 2 dòng "51K" / "123.45" luôn có dòng số ngay dưới
+        return not any(sum(c.isdigit() for c in o[1]) >= 3 and -0.4 * h <= o[0][1] - y1 <= 1.2 * h
+                       and min(x1, o[0][2]) > max(x0, o[0][0]) for o in items)
+    if re.match(r"^000\d{2,4}$|^\d0{4,}\d?$", t) or re.match(r"^[A-Z]{3,}\d{4,}$", t):
+        return True
+    # cả mẩu đọc thiếu ("190") nằm đè lên chỗ đã đọc đủ "1906"
+    if _NAM.match(t) or any(_NAM.match(o[1].strip()) and o[2] >= 0.8 and _inside(box, o[0], 12) for o in items):
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        return any(a <= cx <= c and b <= cy <= d for a, b, c, d in heads())
+    return False
+
+
+def _reread(img, box, txt, heads):
+    """OCR chưa chắc (hoa văn cổng, lá cây hay bị đọc thành "59", "2AC5AR"): phóng to đúng chỗ đó đọc lại.
+    Số thật đọc lại vẫn ra số tương tự, hoa văn thì không."""
+    import cv2
+    H, W = img.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    m = max(24, int(1.2 * (y1 - y0)))
+    crop = img[max(0, y0 - m):min(H, y1 + m), max(0, x0 - m):min(W, x1 + m)]
+    if min(crop.shape[:2]) < 8:
+        return False
+    k = min(4.0, max(1.5, 480 / max(crop.shape[:2])))
+    want = re.sub(r"\D", "", txt)
+    try:
+        res = _ocr()(cv2.resize(crop, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC))
+    except Exception:  # noqa: BLE001
+        return True
+    for _, t, c in res or []:
+        if _NAM.match(t.strip()) and _not_private(t, box, [], heads):
+            return False
+        d = re.sub(r"\D", "", t)
+        if len(want) < 2 and d and float(c) >= 0.6:      # bảng dò theo màu, chưa đọc được đủ số
+            return True
+        if float(c) >= 0.8 and len(d) >= 2 and any(want[i:i + 2] in d for i in range(len(want) - 1)):
+            return True
+    return False
+
+
 def _blue_plates(img_bgr):
     """Bảng số nhà men xanh chữ trắng, dò theo màu: bảng bị hoa / dây điện che một phần thì OCR không đọc
     ra số nhưng người xem vẫn đọc được. Xanh men (H 110–120) khác xanh trời, bạt, xe (H 104–107)."""
@@ -255,21 +305,34 @@ def _blue_plates(img_bgr):
     out = []
     for x, y, w, h, a in cv2.connectedComponentsWithStats(m)[2][1:]:
         cham = x <= 1 or x + w >= W - 1     # bảng đang ló nửa chừng ở mép khung
-        if not ((20 if cham else 34) <= w <= 0.3 * W and 24 <= h <= 0.12 * H
-                and (0.4 if cham else 1.0) <= w / h <= 2.4 and a >= 0.68 * w * h):
+        if not (20 <= w <= 0.3 * W and 14 <= h <= 0.12 * H and (0.4 if cham else 1.0) <= w / h <= 2.4 and a >= 0.68 * w * h):
             continue
         r = hsv[y:y + h, x:x + w]
         white = (r[..., 1] < 90) & (r[..., 2] > 130)
         inner = white[h // 5:h - h // 5, w // 6:w - w // 6].mean()
         hue = float(np.median(r[..., 0][m[y:y + h, x:x + w] > 0]))
         if hue >= 110 and 0.15 <= white.mean() <= 0.55 and inner >= 0.18:
-            out.append((int(x), int(y), int(x + w), int(y + h)))
+            box = (int(x), int(y), int(x + w), int(y + h))
+            # bảng ở xa quá nhỏ: màu xanh chưa đủ chắc, phóng to đọc thấy số mới che
+            if h >= 24 and w >= (20 if cham else 34) or _has_digit(img_bgr, box):
+                out.append(box)
     return out
 
 
-def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blue=False):
-    """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
-    Trả về [x0, y0, x1, y1, chữ, loại]."""
+def _has_digit(img, box):
+    import cv2
+    x0, y0, x1, y1 = box
+    m = 14
+    crop = img[max(0, y0 - m):y1 + m, max(0, x0 - m):x1 + m]
+    try:
+        res = _ocr()(cv2.resize(crop, None, fx=5, fy=5, interpolation=cv2.INTER_CUBIC))
+    except Exception:  # noqa: BLE001
+        return False
+    return any(float(c) >= 0.6 and re.search(r"\d", t) for _, t, c in res or [])
+
+
+def _ocr_items(img_bgr, fine=False):
+    """OCR cả khung theo ô: [((x0, y0, x1, y1), chữ, độ chắc)]."""
     H, W = img_bgr.shape[:2]
     out = []
     for ox, oy, ex, ey in list(_tiles(H, W)) + (list(_tiles_fine(H, W)) if fine else []):
@@ -278,31 +341,67 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blu
         except Exception:  # noqa: BLE001
             res = None
         for item in res or []:
-            box, txt, conf = item[0], item[1], float(item[2])
-            kind = classify_text(txt, min_digits) if conf >= min_conf else ""
-            if not kind:
-                continue
-            xs = [p[0] + ox for p in box]
-            ys = [p[1] + oy for p in box]
-            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-            bw, bh = x1 - x0, y1 - y0
-            if kind != "phone" and _pattern_like(txt, bh, y1, H, kind):
-                continue
-            # che rộng hơn chữ một chút để mất luôn viền bảng; nới theo chiều cao chữ (không theo chiều
-            # ngang: chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)
-            k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
-            px = bh * (0.5 + k) + min(bw, 4 * bh) * pad * 0.5 + 8
-            py = bh * k + 8
-            box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind,
-                   (float(x0), float(y0), float(x1), float(y1))]
-            # bỏ chỗ trùng giữa các ô chồng mép (giữ khung lớn hơn)
-            dup = next((o for o in out if _iou(box, o) > 0.3 or _inside(box, o) or _inside(o, box)), None)
-            if dup is None:
-                out.append(box)
-            else:
-                dup[:4] = [min(dup[0], box[0]), min(dup[1], box[1]), max(dup[2], box[2]), max(dup[3], box[3])]
-                a, b = dup[6], box[6]
-                dup[6] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+            xs = [p[0] + ox for p in item[0]]
+            ys = [p[1] + oy for p in item[0]]
+            out.append(((min(xs), min(ys), max(xs), max(ys)), item[1], float(item[2])))
+    return out
+
+
+_HEADS = {}
+
+
+def _heads(img):
+    """Vùng đầu người (mặt + nón / tóc) đủ lớn, để không coi chữ thêu trên nón là số cần che."""
+    H, W = img.shape[:2]
+    if (W, H) not in _HEADS:
+        _HEADS[(W, H)] = _face_finder(W, H)
+    f = _HEADS[(W, H)]
+    return [(x - 0.4 * w, y - 0.8 * h, x + 1.4 * w, y + h) for x, y, w, h in (f(img) if f else []) if w >= 0.08 * W]
+
+
+def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blue=False):
+    """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
+    Trả về [x0, y0, x1, y1, chữ, loại]."""
+    H, W = img_bgr.shape[:2]
+    out = []
+    items = _ocr_items(img_bgr, fine)
+    memo = []
+
+    def heads():
+        if not memo:
+            memo.append(_heads(img_bgr))
+        return memo[0]
+
+    for (x0, y0, x1, y1), txt, conf in items:
+        kind = classify_text(txt, min_digits) if conf >= min_conf else ""
+        if not kind:
+            continue
+        bw, bh = x1 - x0, y1 - y0
+        if kind != "phone" and _pattern_like(txt, bh, y1, H, kind):
+            continue
+        if kind != "phone" and _not_private(txt, (x0, y0, x1, y1), items, heads):
+            continue
+        # chữ đọc lơ mơ ngay trên đầu / nón người nói: hình thêu, không phải số nhà
+        if conf < 0.8 and kind in ("other", "house") and any(
+                p <= (x0 + x1) / 2 <= r and q <= (y0 + y1) / 2 <= t for p, q, r, t in heads()):
+            continue
+        if conf < 0.8 and not _reread(img_bgr, (x0, y0, x1, y1), txt, heads):
+            continue
+        # che rộng hơn chữ một chút để mất luôn viền bảng; nới theo chiều cao chữ (không theo chiều
+        # ngang: chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)
+        k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
+        px = bh * (0.5 + k) + min(bw, 4 * bh) * pad * 0.5 + 8
+        py = bh * k + 8
+        box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind,
+               (float(x0), float(y0), float(x1), float(y1))]
+        # bỏ chỗ trùng giữa các ô chồng mép (giữ khung lớn hơn)
+        dup = next((o for o in out if _iou(box, o) > 0.3 or _inside(box, o) or _inside(o, box)), None)
+        if dup is None:
+            out.append(box)
+        else:
+            dup[:4] = [min(dup[0], box[0]), min(dup[1], box[1]), max(dup[2], box[2]), max(dup[3], box[3])]
+            a, b = dup[6], box[6]
+            dup[6] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
     for x0, y0, x1, y1 in _blue_plates(img_bgr) if blue else []:
         k = 0.2 * (y1 - y0) + 8
         box = [max(0, int(x0 - k)), max(0, int(y0 - k)), min(W, int(x1 + k)), min(H, int(y1 + k)), "bảng xanh", "house",
@@ -347,43 +446,137 @@ def _match(g, tmpl, box, s, grow=0.8, min_score=0.5):
     return [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy]
 
 
-def _tmpl(g, b, s):
-    x0, y0, x1, y1 = [int(v * s) for v in b[:4]]
+def _match_edge(g, tm, box, s, near=-0.1):
+    """Bảng số đang ló dần vào / ra mép trái, phải: chỉ khớp nửa còn nằm trong khung."""
+    W = g.shape[1] / s
+    w = box[2] - box[0]
+    h2 = tm.shape[1] // 2
+    if h2 < 8:
+        return None
+    if box[2] > W - near * w:
+        half, off = tm[:, :h2], 0.0
+    elif box[0] < near * w:
+        half, off = tm[:, h2:], h2 / s
+    else:
+        return None
+    if float(half.std()) < 2 * MIN_TEXTURE:     # nửa này toàn tường trơn, khớp đâu cũng "giống"
+        return None
+    hb = [box[0] + off, box[1], box[0] + off + h2 / s, box[3]]
+    nb = _match(g, half, hb, s, grow=1.2, min_score=0.82)
+    if nb is None:
+        return None
+    dx, dy = nb[0] - hb[0], nb[1] - hb[1]
+    return [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy]
+
+
+MIN_TMPL = 60        # px khung gốc: số nhỏ (cao ~20 px) thì lấy thêm nền quanh số cho đủ nét để bám
+
+
+def _grow(b):
+    """Nới ô sát chữ tới cỡ tối thiểu để làm mẫu bám."""
+    ex, ey = max(0.0, (MIN_TMPL - (b[2] - b[0])) / 2), max(0.0, (MIN_TMPL - (b[3] - b[1])) / 2)
+    return [b[0] - ex, b[1] - ey, b[2] + ex, b[3] + ey]
+
+
+def _ref(g, tight, s):
+    """Mẫu bám của 1 số: (ảnh mẫu, ô mẫu, ô sát chữ), ô tính theo khung gốc."""
     H, W = g.shape[:2]
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, max(x0 + 2, x1)), min(H, max(y0 + 2, y1))
-    return g[y0:y1, x0:x1].copy()
+    a = _grow(tight)
+    x0, y0 = max(0, int(a[0] * s)), max(0, int(a[1] * s))
+    x1, y1 = min(W, max(x0 + 2, int(a[2] * s))), min(H, max(y0 + 2, int(a[3] * s)))
+    return g[y0:y1, x0:x1].copy(), [x0 / s, y0 / s, x1 / s, y1 / s], [float(v) for v in tight[:4]]
 
 
-def _track_span(frames, start_box, start_g, s, max_miss=8):
+MIN_TEXTURE = 7.0     # mẫu phẳng hơn mức này (mặt đường, tường, trời) thì khớp chỗ nào cũng "giống"
+SCORE_SURE = 0.88     # giống tới mức này thì chắc chắn vẫn là bảng số đó, khỏi cần đọc lại
+SCORE_CARRY = 0.6     # bám tiếp khi OCR không đọc lại được số: phải còn giống hẳn lúc đọc được
+
+
+def _rescale(tm, k):
+    import cv2
+    return tm if abs(k - 1) < 0.01 else cv2.resize(tm, (max(2, int(round(tm.shape[1] * k))), max(2, int(round(tm.shape[0] * k)))),
+                                                   interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
+
+
+def _track_span(frames, start_box, start_g, s, max_miss=8, ref=None, min_score=0.5, cuts=None):
     """Bám 1 vùng qua dãy ảnh xám `frames` (đi xuôi hoặc ngược thời gian).
     Trả list box (None khi đã mất dấu). Khi lỡ khớp (mờ do chuyển động, chạm mép khung) thì cho ô
     trôi tiếp theo vận tốc vừa đo, quá max_miss khung liền hoặc ra khỏi khung thì dừng hẳn — không giữ
-    ô mờ đứng yên, để ô mờ không trượt sang người / xe khác khi máy lia."""
-    out = []
+    ô mờ đứng yên, để ô mờ không trượt sang người / xe khác khi máy lia.
+    `ref`: mẫu ảnh gốc lúc OCR đọc được số. Không cắt mẫu mới từ khung sau, vì ô đã trôi thì mẫu mới là
+    mặt đường / bàn tay và ô mờ sẽ bám luôn vào đó.
+    `cuts[j]`: giữa khung trước và frames[j] có chỗ cắt cảnh: chỉ bám tiếp khi thấy lại rõ số đó."""
     # bám theo đúng dòng chữ (khung OCR sát chữ), không bám cả vùng nới rộng: vùng rộng lẫn người / xe
     # khác đang chuyển động nên so khớp dễ dính sang người đứng trước
     tight = start_box[6] if len(start_box) > 6 and start_box[6] else start_box[:4]
     pad = [start_box[i] - tight[i] for i in range(4)]
-    box = [float(v) for v in tight]
-    tm = _tmpl(start_g, box, s)
+    tm, box, t0 = ref[:3] if ref is not None else _ref(start_g, tight, s)
+    off = [t0[i] - box[i] for i in range(4)]     # ô sát chữ so với ô mẫu
+    box = list(box)
+
+    def full():
+        t = [box[i] + off[i] for i in range(4)]
+        return [t[i] + pad[i] for i in range(4)] + ["", "", tuple(t)]
+
+    if tm.size == 0 or float(tm.std()) < MIN_TEXTURE:
+        return [None] * len(frames)
+    out = []
     H, W = (start_g.shape[0] / s, start_g.shape[1] / s)
     vx = vy = 0.0
     miss = 0
-    for g in frames:
-        nb = _match(g, tm, box, s)
+    for j, g in enumerate(frames):
+        cat = bool(cuts) and cuts[j]
+        nb = _match_edge(g, tm, box, s) if not cat else None
+        if nb is None:
+            # sát mép khung mà khớp lỏng thì ô mờ kẹt lại ở mép sau khi bảng số đã ra khỏi hình
+            mep = box[0] < 4 or box[2] > W - 4
+            nb = _match(g, tm, box, s, grow=2.0 if cat else 0.8, min_score=max(min_score, 0.7 if cat or mep else 0))
+        if nb is None and not cat:      # máy lia nhanh: số nhảy xa hơn vùng tìm thường
+            nb = _match(g, tm, box, s, grow=2.0, min_score=0.7) or _match_edge(g, tm, box, s, near=1.0)
+        if cat:
+            vx = vy = 0.0
+            if nb is None:
+                out += [None] * (len(frames) - len(out))
+                break
+            box = nb
         if nb is None:
             miss += 1
             box = [box[0] + vx, box[1] + vy, box[2] + vx, box[3] + vy]
             if miss > max_miss or box[2] <= 0 or box[0] >= W or box[3] <= 0 or box[1] >= H:
+                # các ô trôi theo đà cuối cùng chỉ là đoán: giữ vài khung sát chỗ mất dấu
                 out += [None] * (len(frames) - len(out))
                 break
-            out.append([box[i] + pad[i] for i in range(4)])
+            out.append(full())
             continue
         miss = 0
         vx, vy = 0.6 * (nb[0] - box[0]) + 0.4 * vx, 0.6 * (nb[1] - box[1]) + 0.4 * vy
         box = nb
-        out.append([box[i] + pad[i] for i in range(4)])
+        out.append(full())
     return out
+
+
+def _refind(g, ref, tight, s):
+    """Tìm lại mẫu gốc quanh ô `tight` ở vài cỡ (người đi tới / lui làm số to nhỏ dần).
+    Trả mẫu mới (cùng ảnh gốc, đúng cỡ, đúng chỗ, độ giống) hoặc None khi chỗ đó không còn giống số đã đọc được."""
+    tm, a0, t0 = ref[:3]
+    best = None
+    ax, ay = tight[0] - (t0[0] - a0[0]), tight[1] - (t0[1] - a0[1])     # góc ô mẫu theo ô vừa bám tới
+    w0, h0 = a0[2] - a0[0], a0[3] - a0[1]
+    for k in (1.0, 0.92, 1.09, 0.84, 1.19):
+        t = _rescale(tm, k)
+        w, h = t.shape[1] / s, t.shape[0] / s
+        x, y = ax + (w0 - w) / 2, ay + (h0 - h) / 2
+        for sc in (0.95, 0.92, SCORE_SURE, 0.8, 0.7, SCORE_CARRY):
+            if best and sc <= best[0]:
+                break
+            nb = _match(g, t, [x, y, x + w, y + h], s, grow=0.35, min_score=sc)
+            if nb is not None:
+                kx, ky = w / w0, h / h0
+                n = [nb[0] + (t0[0] - a0[0]) * kx, nb[1] + (t0[1] - a0[1]) * ky]
+                n += [n[0] + (t0[2] - t0[0]) * kx, n[1] + (t0[3] - t0[1]) * ky]
+                best = (sc, (t, nb, n, sc))
+                break
+    return best and best[1]
 
 
 def blur_boxes(img, boxes):
@@ -463,6 +656,11 @@ def mask_video(src, dst, mcfg, fps, log):
     from collections import deque
     hist = deque(maxlen=back_n * step)   # (chỉ số khung, ảnh xám) gần nhất, để bám ngược
 
+    cuts = set()         # khung đầu tiên sau mỗi chỗ cắt cảnh
+    thumb, diffs = None, deque(maxlen=12)
+    extra = -1
+    fresh = True         # vừa sang cảnh mới: nhịp dò tới soi kỹ luôn, không đợi tới lượt
+
     def put(i, b):
         per.setdefault(i, []).append(b)
 
@@ -472,26 +670,37 @@ def mask_video(src, dst, mcfg, fps, log):
         carry = []
         if a is not None:
             seq = frames + ([b_[1]] if b_ is not None else [])
+            cat = [a[0] + 1 + j in cuts for j in range(len(seq))]
             for bx in a[2]:
-                tr = _track_span(seq, bx, a[1], s)
+                age = bx[7] if len(bx) > 7 else 0
+                ref = bx[8] if len(bx) > 8 else _ref(a[1], bx[6], s)
+                tr = _track_span(seq, bx, a[1], s, ref=ref, min_score=SCORE_CARRY if age else 0.5, cuts=cat)
                 for j, nb in enumerate(tr[:len(frames)]):
                     if nb is not None:
                         put(a[0] + 1 + j, nb)
                 if b_ is not None and tr and tr[-1] is not None:
                     end = tr[-1]
-                    age = bx[7] if len(bx) > 7 else 0
                     if age < carry_n and not any(_iou(end, o) > 0.2 or _inside(end, o, 20) for o in b_[2]):
-                        d = [end[i] - bx[i] for i in range(4)]
-                        t6 = bx[6] if len(bx) > 6 and bx[6] else bx[:4]
-                        carry.append(list(end) + [bx[4], bx[5], tuple(t6[i] + d[i] for i in range(4)), age + 1])
+                        pd = [bx[i] - bx[6][i] for i in range(4)]
+                        ref = _refind(b_[1], ref, end[6], s)
+                        # bám quá back_n nhịp mà OCR cả khung vẫn không thấy: phóng to đọc lại đúng chỗ đó, không
+                        # còn ra số thì thôi (ô mờ nhỏ từng nằm lì trên nón người nói)
+                        if ref and age >= back_n and ref[3] < 0.8 and not _reread(b_[3], ref[2], bx[4], lambda: []):
+                            ref = None
+                        if ref:
+                            t6 = ref[2]
+                            if ref[3] >= (0.8 if age < back_n else SCORE_SURE):   # còn y hệt: lấy mẫu mới theo góc nhìn này
+                                ref = _ref(b_[1], t6, s)
+                            carry.append([t6[i] + pd[i] for i in range(4)] + [bx[4], bx[5], tuple(t6), age + 1, ref])
         if b_ is not None:
             # đi ngược: không chỉ tới mẫu trước mà lùi tới `back_n` nhịp, vì OCR hay lỡ vài nhịp liền
             # (xe chạy ngang che, máy lia nhanh) rồi mới đọc được số
             older = [g_ for i_, g_ in reversed(hist) if i_ < b_[0]]
+            cat = [b_[0] - j in cuts for j in range(len(older))]
             for bx in b_[2]:
                 if len(bx) > 7:
                     continue  # vùng mang sang (không phải dò thấy ở mẫu này)
-                back = _track_span(older, bx, b_[1], s)
+                back = _track_span(older, bx, b_[1], s, cuts=cat)
                 for j, nb in enumerate(back):
                     if nb is not None:
                         put(b_[0] - 1 - j, nb)
@@ -506,14 +715,28 @@ def mask_video(src, dst, mcfg, fps, log):
             break
         img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
         g = cv2.cvtColor(cv2.resize(img, (int(W * s), int(H * s)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-        if n % step == 0:
-            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (n // step) % fine_every == 0,
-                              blue=bool(mcfg.get("blue_plate")))
+        th = cv2.resize(g, (W // 20, H // 20), interpolation=cv2.INTER_AREA).astype(np.int16)
+        if thumb is not None:
+            d = float(np.abs(th - thumb).mean())
+            # quay 30 hình/giây xuất 60 thì cứ 2 khung có 1 khung lặp (d = 0): bỏ khung lặp ra khỏi mức thường,
+            # không thì lia máy nhanh cũng bị tưởng là cắt cảnh
+            if d > 16 and d > 2.5 * float(np.median(diffs or [0])):
+                cuts.add(n)
+                if n - max(extra, 0) > step // 2:
+                    fresh, extra = True, n + max(1, int(fps) // 20)
+            if d > 0.5:
+                diffs.append(d)
+        thumb = th
+        # dò thêm ngay sau chỗ cắt cảnh: lúc đó hình thường nét, tới nhịp chẵn thì máy có khi đã lia mờ
+        if n % step == 0 or n == extra:
+            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (fresh or (n // step) % fine_every == 0),
+                              blue=bool(mcfg.get("blue_plate", mcfg.get("fine_every"))))
             found += len(bs)
             texts.update(b[4] for b in bs)
-            cur = (n, g, bs)
+            fresh = False
+            cur = (n, g, bs, img)
             carry = span(prev, cur, buf)
-            cur = (n, g, bs + carry)
+            cur = (n, g, bs + carry, None)
             for b in cur[2]:
                 put(n, b)
             prev, buf = cur, []
@@ -545,12 +768,8 @@ def mask_video(src, dst, mcfg, fps, log):
         if bs:
             src_img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
             img = blur_boxes(src_img.copy(), bs)
-            # không bao giờ làm mờ mặt người: biển số / số nhà không nằm trên mặt, ô mờ chạm mặt là do
-            # vật bị người che khuất hoặc bám nhầm -> trả lại vùng mặt (cả tóc, cằm) như gốc
             if faces is not None and any(b[2] - b[0] > 0 for b in bs):
-                for x0, y0, x1, y1 in faces(src_img):
-                    if any(min(b[2], x1) > max(b[0], x0) and min(b[3], y1) > max(b[1], y0) for b in bs):
-                        img[y0:y1, x0:x1] = src_img[y0:y1, x0:x1]
+                _restore_people(img, src_img, bs, faces(src_img))
             raw = img.tobytes()
         enc.stdin.write(raw)
         n += 1
@@ -562,8 +781,46 @@ def mask_video(src, dst, mcfg, fps, log):
     return found
 
 
+def _restore_people(img, src, bs, faces):
+    """Trả người về như gốc ở chỗ ô mờ lấn sang. Mặt không bao giờ mờ (biển số / số nhà không nằm trên mặt).
+    Tóc, nón, cằm và tay (cùng màu da với mặt) cũng trả lại, trừ đúng chỗ dòng số: số nhà nằm sát nón người
+    nói vẫn phải che (căn Trương Hoàng Thanh 30/12)."""
+    import cv2
+    import numpy as np
+    H, W = img.shape[:2]
+    if not faces:
+        return
+    keep = np.zeros((H, W), bool)
+    for x, y, w, h in faces:
+        keep[max(0, int(y - 0.45 * h)):max(0, int(y + 1.15 * h)), max(0, int(x - 0.2 * w)):max(0, int(x + 1.2 * w))] = True
+    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+    skin = None
+    if w >= 0.08 * W:
+        c = src[max(0, int(y + 0.4 * h)):int(y + 0.75 * h), max(0, int(x + 0.25 * w)):int(x + 0.75 * w)]
+        if c.size:
+            skin = np.median(cv2.cvtColor(c, cv2.COLOR_BGR2YCrCb).reshape(-1, 3), axis=0)
+    for b in bs:
+        x0, y0, x1, y1 = max(0, int(b[0])), max(0, int(b[1])), min(W, int(b[2])), min(H, int(b[3]))
+        if x1 - x0 < 4 or y1 - y0 < 4 or skin is None:
+            continue
+        yc = cv2.cvtColor(src[y0:y1, x0:x1], cv2.COLOR_BGR2YCrCb).astype(np.int16)
+        m = ((abs(yc[..., 1] - skin[1]) < 11) & (abs(yc[..., 2] - skin[2]) < 11) & (yc[..., 1] > 136)).astype(np.uint8)
+        keep[y0:y1, x0:x1] |= cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((13, 13), np.uint8)) > 0
+    for b in bs:
+        if len(b) > 6 and b[6]:
+            m = 0.25 * (b[6][3] - b[6][1]) + 4
+            keep[max(0, int(b[6][1] - m)):max(0, int(b[6][3] + m)), max(0, int(b[6][0] - m)):max(0, int(b[6][2] + m))] = False
+    for x, y, w, h in faces:
+        keep[max(0, int(y)):max(0, int(y + h)), max(0, int(x)):max(0, int(x + w))] = True
+    for b in bs:
+        x0, y0, x1, y1 = max(0, int(b[0])), max(0, int(b[1])), min(W, int(b[2])), min(H, int(b[3]))
+        if x1 > x0 and y1 > y0:
+            k = keep[y0:y1, x0:x1]
+            img[y0:y1, x0:x1][k] = src[y0:y1, x0:x1][k]
+
+
 def _face_finder(W, H):
-    """Trả hàm tìm mặt người (YuNet) -> [(x0, y0, x1, y1)] khung gốc, nới rộng gồm tóc / cằm. None nếu không có."""
+    """Trả hàm tìm mặt người (YuNet) -> [(x, y, rộng, cao)] khung gốc. None nếu không có."""
     try:
         import cv2
         if not (os.path.exists(YUNET) and hasattr(cv2, "FaceDetectorYN")):
@@ -578,12 +835,7 @@ def _face_finder(W, H):
             _, fs = det.detect(cv2.resize(img, (w2, h2), interpolation=cv2.INTER_AREA))
         except Exception:  # noqa: BLE001
             return []
-        out = []
-        for f in ([] if fs is None else fs):
-            x, y, bw, bh = [float(v) * 2 for v in f[:4]]
-            out.append((max(0, int(x - bw * 0.2)), max(0, int(y - bh * 0.45)),
-                        min(W, int(x + bw * 1.2)), min(H, int(y + bh * 1.15))))
-        return out
+        return [tuple(float(v) * 2 for v in f[:4]) for f in ([] if fs is None else fs)]
     return find
 
 
@@ -594,7 +846,7 @@ def mask_image(src, dst, mcfg):
         return -1
     H, W = img.shape[:2]
     bs = detect_boxes(img, int(mcfg.get("min_digits", 2)), float(mcfg.get("pad", 0.35)),
-                      blue=bool(mcfg.get("blue_plate")))
+                      blue=bool(mcfg.get("blue_plate", mcfg.get("fine_every"))))
     bs += manual_boxes(mcfg, 0.0, W, H) if mcfg.get("boxes_images") else []
     if not bs:
         return 0
