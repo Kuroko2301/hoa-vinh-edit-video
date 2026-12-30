@@ -30,6 +30,21 @@ chữ nhấn 1–3 dòng hiện từng từ theo lời nói (vàng: số, giá, 
 để chừa cột nút TikTok. `brand`: tên thương hiệu người nói xưng ở cuối. `sfx`: `gia` (nói giá), `so` (sổ hồng / xem nhà), `ten` (xưng tên).
 `broll.name_match`: tệp cảnh trám đặt tên theo địa danh (`aeon.mp4`, `nha ga t3.mp4`, `cho tan huong.mp4`) thì hiện đúng lúc nói tới nơi đó.
 
+Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), skill khác muốn dùng thì ghi thêm:
+
+| Mục trong skill.json | Tác dụng |
+| --- | --- |
+| `input.smart` | Máy xem hết tệp trong Drive (có hay không có thư mục đều được): video review = dài nhất trong các clip có tiếng người nói; hình app = ảnh chụp đầy chữ; còn lại là cảnh trám. Video "Đã edit" / "Video gốc" bị bỏ qua |
+| `whisper.prompt_style`: `natural` | Gợi ý cho Whisper viết thành câu từ hình app (đường, phường, khu, giá). Mọi skill: nếu AI nghe sót từ 4 giây lời nói trở lên thì tự nghe lại với gợi ý khác |
+| `cut.stutter`, `cut.by_audio` | Cắt nói lắp 1–2 chữ ("là là"), cắt chỗ ngập ngừng đo thẳng trên âm thanh |
+| `face_light` | Làm sáng nhẹ mặt người nói: `amount` 0–1, `target` độ sáng mong muốn |
+| `audio.target_lufs` | Đo rồi chỉnh giọng về đúng mức (TikTok: -14), nhật ký ghi lại độ to của thành phẩm |
+| `subtitles.words_min`, `max_w` | Mỗi dòng 3–4 chữ (đi với `words_per_line`: 4), không ngắt giữa số và đơn vị, giữa tên riêng |
+| `mograph`: thẻ `mg_place`, `must`, `icons`, `dodge_face` | Thẻ vị trí (ghim đỏ), các thẻ bắt buộc có, thẻ giá có hình, thẻ né mặt |
+| `title.dodge_face` | Khối tiêu đề né mặt người nói |
+| `broll.amenity`, `strict`, `name_match`: `auto` | Tách cảnh tiện ích khỏi cảnh đường phố; không chèn cảnh lệch lời; tên tệp ("vòng xoay lăng cha cả") khớp lời nói thì hiện đúng lúc |
+
+Skill đủ công đoạn (mẫu mặc định của Di): `skills/mau-mac-dinh.zip`.
 Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
 Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.

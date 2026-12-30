@@ -154,7 +154,8 @@ def ocr_image(path, log=None):
         elif path.lower().endswith((".heic", ".heif", ".webp")):
             src = path + ".ocr.png"
             im.convert("RGB").save(src)
-        r = subprocess.run(["tesseract", src, "-", "-l", "vie+eng"], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(["tesseract", src, "-", "-l", "vie+eng"], capture_output=True, text=True, timeout=240,
+                           env=dict(os.environ, OMP_THREAD_LIMIT="1"))   # nhiều luồng giành nhau có lúc treo quá 2 phút
         return r.stdout
     except Exception as e:  # noqa: BLE001
         if log:
@@ -286,7 +287,7 @@ def _ward(text, district):
 
 
 def _floors(low):
-    m = re.search(r"(\d)\s*trệt(?:[^\n]{0,8}?(\d)\s*lửng)?(?:[^\n]{0,8}?(\d)\s*lầu)?", low)
+    m = re.search(r"(\d)\s*trệt(?:[^\n]{0,8}?(\d)\s*lửng)?(?:[^\n]{0,8}?(\d)\s*(?:tầng\s*)?lầu)?", low)
     if m and (m.group(2) or m.group(3)):
         n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)
         parts = ["1 Trệt"] + ([f"{m.group(2)} Lửng"] if m.group(2) else []) + ([f"{m.group(3)} Lầu"] if m.group(3) else [])
@@ -448,6 +449,19 @@ def parse_facts(text, log=None):
         v = _f(m.group(1))
         if 10 <= v <= 5000:
             F["area"] = v
+    if not re.search(r"công nhận|\bcn\b", low):
+        # máy đọc ảnh có thể nhầm 1 chỗ ("83M2" thành "85M2"): gom mọi chỗ ghi diện tích, lấy số lặp nhiều nhất,
+        # bằng nhau thì lấy số gần ngang x dài nhất
+        cands = [_f(x) for x in re.findall(NUM + r"\s*(?:m2|m²|mét vuông)", low)] \
+            + [_f(x) for x in re.findall(r"(?:diện tích|dt)\W{0,4}" + NUM + r"\s*m\W", low) if not re.search(r"ngang", x)] \
+            + [c["area"] for c in _code_lines(text)]
+        cands = [v for v in cands if 10 <= v <= 5000]
+        wl = d[0] * d[1] if d else None
+        if len(set(cands)) > 1:
+            best = max(cands, key=lambda v: (cands.count(v), -abs(v - wl) if wl else 0))
+            if log and best != F.get("area"):
+                log(f"Diện tích trong ảnh tin không khớp nhau ({', '.join(_fmt(v) for v in sorted(set(cands)))}): lấy {_fmt(best)}m²")
+            F["area"] = best
     n, struct = _floors(low)
     if n:
         F["floors"] = n
@@ -501,7 +515,7 @@ def parse_facts(text, log=None):
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
     if F.get("dims") and back and back > F["dims"][0] and back <= 2 * F["dims"][0]:
         F["dims_back"] = back
-    ht = house_type(low)
+    ht = house_type(re.sub(r"\s+", " ", low))   # "ô tô ngủ / trong nhà" bị xuống dòng giữa chừng
     if ht:
         F["strong"], F["loai"] = ht
     ex = []
@@ -585,6 +599,10 @@ def merge(speech, F):
     if not F:
         return speech
     info = to_highlights(F)
+    for h in info:   # tin đăng chỉ ghi "3 tầng", người nói rõ "1 trệt 2 lầu" (cùng số tầng): giữ cách nói rõ hơn
+        if h["kind"] == "floors" and not h.get("structure"):
+            h["structure"] = next((s.get("structure") for s in speech if s["kind"] == "floors" and s.get("structure")
+                                   and s.get("value") == h["value"]), None)
     kinds = {h["kind"] for h in info}
     out = [h for h in speech if h["kind"] not in kinds and not (h["kind"] == "district" and
                                                                h["text"].lower().startswith("phường"))]

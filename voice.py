@@ -56,6 +56,7 @@ def _scaled_eq(spoken, truth, tol=0.011):
 
 def spoken_facts(words):
     """[(kind, i0, i1, [các cách hiểu giá trị], câu nói)] theo chỉ số từ trong words."""
+    from pipeline import is_discount
     text, spans = _tokens(words)
     low = text.lower()
     out = []
@@ -72,6 +73,8 @@ def spoken_facts(words):
     for m in re.finditer(r"(?<![\d.,])(" + NUMW + r")\s*(tỷ|tỉ|tỏi|đồng(?!\s*hồ)|tồng|tổng|tộng|tầng(?=\s\d{1,3}(?!\d|[.,]\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b|wc|toilet|trệt|lửng))))((?:\s*[,.]?\s*\d{1,3}(?!\d|\s*(?:tầng|lầu|phòng|pn|m\b|mét|x\b))){0,2})(?:\s*triệu)?(?:\s*rưỡi)?(\s*(?:nhỉnh|nhĩnh|nhính|hơn)\b)?", low):
         base = _f(m.group(1))
         if m.group(2) in ("đồng", "tồng", "tổng", "tộng", "tầng") and not (1 <= base < 100):
+            continue
+        if is_discount(low, m.start()):   # "giảm sâu tới 4 đồng" là mức giảm, đọc lại thành giá bán là sai hẳn nghĩa
             continue
         if m.group(2) == "tầng":
             price_tang.append(m.start())
@@ -94,7 +97,7 @@ def spoken_facts(words):
             out[-1]["tang"] = True
     # "1 trệt 1 lửng 1 lầu" = 2–3 tầng: không lấy riêng "1 lầu" ra so với số tầng
     struct = []
-    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*lầu)?", low):
+    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*(?:tầng\s*)?lầu)?", low):
         if m.group(2) or m.group(3):
             struct.append((m.start(), m.end()))
             n = int(m.group(1)) + int(m.group(2) or 0) + int(m.group(3) or 0)

@@ -47,8 +47,9 @@ def _fact(highlights, kind):
 
 
 # ------------------------------------------------------------ tìm ý ----
-def find_points(words, highlights, facts=None):
+def find_points(words, highlights, facts=None, every=False):
     """Các ý đáng nhấn trong lời nói, có mốc giờ. Trả về [{kind, t, ...}] (chưa xếp lịch)."""
+    from pipeline import is_discount
     facts = facts or {}
     text, low, starts = _text(words)
     at = lambda pos: _time_at(words, starts, pos)  # noqa: E731
@@ -74,6 +75,23 @@ def find_points(words, highlights, facts=None):
     prices = [mm for mm in re.finditer(r"(chủ chào|chủ trào|chào|giá)[^.?!]{0,16}?\d+(?:[.,]\d+)?\s*(?:tỷ|tỉ|đồng)", low)]
     if prices and price_v:
         add("mg_price", prices[-1].start())
+
+    if every:   # skill cần đủ vị trí, diện tích, kết cấu, giá: ghi mọi lần nhắc, lần đầu vướng tiêu đề thì dùng lần sau
+        have = {(p["kind"], round(p["t"], 2)) for p in pts}
+        pats = [("mg_floors", r"\d\s*trệt|\d\s*tầng|\d\s*lầu|kết cấu", facts.get("floors") or last_of(highlights, "floors")),
+                ("mg_dims", r"diện tích|công nhận|" + NUM + r"\s*(?:m2|m²|mét vuông)(?!\s*\w*\s*triệu)|ngang\s*\d",
+                 facts.get("dims") or area),
+                ("mg_price", NUM + r"\s*(?:tỷ|tỉ|đồng)\b", price_v)]
+        names = [n for n in (facts.get("street"), facts.get("ward"), facts.get("district")) if n and not str(n).isdigit()]
+        if place_lines(highlights):
+            pats.append(("mg_place", "|".join([r"vị trí", r"tọa lạc|toạ lạc", r"nằm (?:ở|ngay|trên)"] +
+                                              [re.escape(n.lower()) for n in names]), True))
+        for kind, pat, okay in pats:
+            for m in re.finditer(pat, low) if okay else []:
+                if kind == "mg_price" and (is_discount(low, m.start()) or not price_v * 0.8 <= _f(m.group(1)) + 1 <= price_v * 1.2 + 2):
+                    continue   # "giảm 4 tỷ", "triệu đồng"... không phải giá bán
+                if (kind, round(at(m.start()), 2)) not in have:
+                    add(kind, m.start())
 
     # --- chữ nhấn 2 tầng ---
     for m in re.finditer(r"cách (hẻm ô tô|hẻm xe hơi|mặt tiền)[^.?!]{0,30}?" + NUM + r"\s*(?:mét|m)\b", low):
@@ -126,6 +144,32 @@ def find_points(words, highlights, facts=None):
     return pts
 
 
+def place_lines(highlights):
+    """(dòng to, dòng nhỏ) của thẻ vị trí: tên đường / phường • quận."""
+    st = re.sub(r"^(Đường|Phố)\s+", "", _fact(highlights, "street"))
+    dis = [h["text"] for h in highlights if h["kind"] == "district" and not h["text"].lower().startswith("phường")]
+    wd = _fact(highlights, "ward") or next((h["text"] for h in highlights if h["kind"] == "district"
+                                            and h["text"].lower().startswith("phường")), "")
+    sub = " • ".join(x for x in (wd, dis[-1] if dis else "") if x)
+    return (st.upper(), sub.upper()) if st else ((sub.upper(), "") if sub else None)
+
+
+def _fill_must(out, mcfg, title_end, end_lim, gap, blocked):
+    """Ý bắt buộc mà người nói không nhắc (hoặc nhắc lúc tiêu đề đang hiện): đặt vào chỗ trống đầu tiên sau tiêu đề."""
+    L = float(mcfg.get("duration", 2.8))
+    for kind in mcfg.get("must") or []:
+        if any(q["kind"] == kind for q in out):
+            continue
+        t = title_end + 0.3
+        while t + L <= end_lim:
+            hit = [q["t1"] for q in out if t < q["t1"] + gap and t + L > q["t0"] - gap] + \
+                  [b for a, b in blocked if t < b and t + L > a]
+            if not hit:
+                out.append({"kind": kind, "t": t, "t0": round(t, 3), "t1": round(t + L, 3)})
+                break
+            t = max(hit) + gap + 0.05
+
+
 def schedule(points, title_end, form_t, duration, mcfg, ecfg, blocked=()):
     """Xếp lịch: không chồng nhau, cách nhau >= gap, thẻ motion ưu tiên hơn chữ, mỗi loại thẻ 1 lần,
     chữ trùng nội dung bỏ. Trả về [{..., t0, t1}]."""
@@ -171,6 +215,8 @@ def schedule(points, title_end, form_t, duration, mcfg, ecfg, blocked=()):
             used.add(p["kind"])
         else:
             seen.add((p.get("top", ""), p.get("main", "")))
+    if mg_on and mcfg.get("must"):
+        _fill_must(out, mcfg, title_end, end_lim, max(gap, 0.6), blocked)
     out.sort(key=lambda x: x["t0"])
     return out
 
@@ -218,8 +264,14 @@ def card_data(item, highlights, facts, cfg):
         pr = last_of(highlights, "price")
         if not pr:
             return None
-        return {"label": (cfg.get("mograph") or {}).get("price_label", "CHỦ CHÀO"),
-                "value": f"{_fmt(pr['value'])} TY" if pr.get("value") else pr["text"].upper()}
+        val = f"{_fmt(pr['value'])} TY" if pr.get("value") else pr["text"].upper()
+        for a, b in (cfg.get("replace") or {}).items():   # skill viết đủ dấu: "TY" -> "TỶ"
+            val = re.sub(r"(?<![\wÀ-ỹ])" + re.escape(a) + r"(?![\wÀ-ỹ])", b, val)
+        return {"label": (cfg.get("mograph") or {}).get("price_label", "CHỦ CHÀO"), "value": val,
+                "icon": bool((cfg.get("mograph") or {}).get("icons"))}
+    if k == "mg_place":
+        pl = place_lines(highlights)
+        return {"label": "VỊ TRÍ", "value": pl[0], "sub": pl[1]} if pl else None
     if k == "mg_floors":
         fl = last_of(highlights, "floors")
         struct = (fl.get("structure") if fl else None) or facts.get("structure") or ""
@@ -236,6 +288,8 @@ def card_data(item, highlights, facts, cfg):
                 levels.append(m.group(2))
             else:
                 levels.append(p)
+        if (cfg.get("mograph") or {}).get("icons") and len(levels) == 1 and re.match(r"\d+ TẦNG", levels[0]):
+            levels = [f"TẦNG {i + 1}" for i in range(int(levels[0].split()[0]))]
         rooms = last_of(highlights, "rooms")
         return {"levels": levels[:5], "lines": parts if len(parts) <= 3 else [" • ".join(parts)],
                 "rooms": rooms["text"].upper() if rooms else ""}
@@ -275,6 +329,17 @@ def draw_card(item, highlights, facts, cfg, path, dirs):
         val = c["value"]
         _txt(d, (cx, y0 + 70), c["label"], _bvp(dirs, 52), wh, 3)
         _txt(d, (cx, cy + 40), val, _fit(_anton, dirs, val, 200, bw - 80), yel, 6)
+    elif k == "mg_place":
+        px, py = x0 + 150, cy + 60
+        d.ellipse([px - 70, py + 22, px + 70, py + 62], outline=yel, width=6)
+        d.polygon([(px - 62, py - 70), (px + 62, py - 70), (px, py + 42)], fill=(225, 40, 40, 255))
+        d.ellipse([px - 72, py - 172, px + 72, py - 28], fill=(225, 40, 40, 255))
+        d.ellipse([px - 30, py - 130, px + 30, py - 70], fill=wh)
+        tx = (x0 + 260 + x0 + bw - 30) // 2
+        _txt(d, (tx, y0 + 70), c["label"], _bvp(dirs, 44), wh, 3)
+        _txt(d, (tx, cy + 5), c["value"], _fit(_anton, dirs, c["value"], 130, bw - 320), yel, 6)
+        if c["sub"]:
+            _txt(d, (tx, y0 + bh - 72), c["sub"], _fit(_bvp, dirs, c["sub"], 46, bw - 320), wh, 3)
     elif k == "mg_floors":
         # ngôi nhà: mỗi tầng 1 ô, mái đỏ
         levels, lines = c["levels"], c["lines"]
