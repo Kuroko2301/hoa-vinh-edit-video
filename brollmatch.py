@@ -120,6 +120,37 @@ def mentions(words, t_lo, t_hi):
     return out
 
 
+# Địa danh nhận qua TÊN TỆP cảnh trám ("aeon.mp4", "nha ga t3.mp4", "cho tan huong.mp4"), bật bằng "name_match"
+PLACES = ["aeon", "ga t3", "san bay", "cho", "truong", "cong vien", "sieu thi", "benh vien", "dam sen", "etown",
+          "luy ban bich", "au co", "truong chinh", "cong hoa", "cach mang thang tam", "nguyen son", "vuon lai",
+          "van cao", "hoa binh", "tan ky tan quy", "le trong tan", "go dau", "tan huong", "doc lap"]
+
+
+def _bare(s):
+    s = unicodedata.normalize("NFD", (s or "").lower().replace("đ", "d"))
+    return " " + re.sub(r"[^a-z0-9]+", " ", "".join(c for c in s if unicodedata.category(c) != "Mn")).strip() + " "
+
+
+def place_mentions(words, names, t_lo, t_hi):
+    """[(giây, chỉ số tệp)]: người nói nhắc đúng địa danh có trong tên tệp cảnh trám."""
+    out, text, starts = [], " ", []
+    for w in words:
+        starts.append(len(text) - 1)
+        text += _bare(w["w"]).strip() + " "
+    for i, n in enumerate(names):
+        nm = _bare(os.path.splitext(os.path.basename(n))[0])
+        for p in PLACES:
+            if f" {p} " not in nm:
+                continue
+            for m in re.finditer(f" {p} ", text):
+                k = max(q for q, st in enumerate(starts) if st <= m.start())
+                if p == "cho" and _strip(words[k]["w"]).strip(".,!? ") != "chợ":
+                    continue
+                if t_lo <= words[k]["s"] <= t_hi:
+                    out.append((words[k]["s"], i))
+    return sorted(set(out))
+
+
 def match(scores, lab):
     """Độ khớp của 1 cảnh trám với 1 loại cảnh người nói nhắc (0..1)."""
     if not scores:
@@ -143,10 +174,10 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     used = {}
     out = []
 
-    def clip_for(lab_list, need=thr):
+    def clip_for(lab_list, need=thr, lap=0.15):
         best, bs = None, -1.0
         for i, (f, fi) in enumerate(fillers):
-            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - 0.15 * used.get(f, 0)
+            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
             if sc > bs:
                 best, bs = i, sc
         return (best, bs) if best is not None and bs >= need else (None, bs)
@@ -181,6 +212,17 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
         i, _ = clip_for(labs, need=-9)
         if i is not None:
             add(i, a, b - a)
+    # 1b) tên tệp có địa danh mà người nói nhắc tới (AEON, nhà ga T3...): hiện đúng lúc nhắc, mỗi tệp 1 lần
+    if bl.get("name_match"):
+        done = set()
+        for t, i in place_mentions(words, [fi.get("name") or f for f, fi in fillers], start, end - 1.0):
+            t0 = snap(t - 0.1, max(start, t - 0.6), t + 0.3)
+            L = min(L0, end - t0)
+            if i in done or not free(t0, L):
+                continue
+            done.add(i)
+            add(i, t0, L)
+            log(f"B-roll đúng địa danh: {fillers[i][1].get('name') or os.path.basename(fillers[i][0])} lúc {t0:.1f}s")
     # 2) đúng lúc nhắc tới cảnh có trong Source
     last = -1e9
     for t, lab in mentions(words, start, end - 1.0):
@@ -208,7 +250,7 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
             if not free(t, L0) or any(abs(t - o[2]) < spacing * 1.5 for o in out):
                 continue
             labs = [lab for _, lab in mentions(words, t - 2.0, t + L0 + 1.0)] or ["facade"]
-            i, sc = clip_for(labs, need=-9)
+            i, sc = clip_for(labs, need=-9, lap=1.5 if bl.get("fresh") else 0.15)   # "fresh": cảnh chưa dùng trước
             if i is not None:
                 add(i, t, L0)
                 need -= 1
