@@ -401,8 +401,10 @@ def _respell(name, text):
         pat = r"\b" + r"[ \t]+".join(re.escape(w) for w in strip_accents(name).lower().split()) + r"\b"
         for m in re.finditer(pat, plain):
             got = " ".join(w[:1].upper() + w[1:].lower() for w in text[m.start():m.end()].split())
-            if _accents(got) > _accents(name):
-                name = got
+            # ghép từng chữ: "Trương Hoang Thanh" + "Truong Hoàng Thanh" -> "Trương Hoàng Thanh"
+            ws, gs = name.split(), got.split()
+            if len(ws) == len(gs):
+                name = " ".join(b if _accents(b) > _accents(a) else a for a, b in zip(ws, gs))
     # chữ đệm "Văn" (Dương Văn Dương, Lê Văn Sỹ...) hay bị rơi dấu ă
     return re.sub(r"(?<=\w )Van(?= \w)", "Văn", name)
 
