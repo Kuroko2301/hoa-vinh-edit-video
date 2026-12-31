@@ -52,6 +52,21 @@ const MO_EDIT = Date.parse("2027-01-01T00:00:00+07:00");
 const CHUA_MO = "Edit Video Tự Động bắt đầu từ ngày 01/01/2027, bạn chờ thêm chút nha!";
 // 30/12/2026 (Di): mở sớm cho riêng từng tài khoản = dòng "mo_som:<id>" = "1" trong ev_cai_dat (hiện chỉ Trợ lý Di).
 const conCho = async (id: string) => Date.now() >= MO_EDIT || (await setting("mo_som:" + id)) === "1" ? 0 : MO_EDIT - Date.now();
+// 31/12/2026 (Di): từ MO_EDIT, anh em phải khảo sát đủ 6 căn trong tháng (tháng dương lịch, giờ VN) mới bấm edit được tới hết tháng đó; sang tháng đếm lại.
+// Không áp dụng: người đã mở sớm (dòng "mo_som:<id>" = "1", Di chốt 31/12), Khách, Admin, Sếp. Cùng một địa chỉ chỉ tính 1 căn.
+const KS_CAN = 6;
+async function khaoSat(p: any, vai: string) { // null = không áp dụng
+  if (Date.now() < MO_EDIT || p.khach || p.role === "admin" || vai === "sep") return null;
+  if ((await setting("mo_som:" + p.id)) === "1") return null;
+  const vn = new Date(Date.now() + 7 * 3600e3);
+  const dauThang = new Date(Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), 1) - 7 * 3600e3).toISOString();
+  const { data, error } = await admin.from("khao_sat_nha").select("dia_chi").eq("nguoi_tao_id", p.id).gte("tao_luc", dauThang).limit(1000);
+  if (error) throw new HttpError(500, "Chưa đếm được số căn khảo sát, bạn thử lại nha.");
+  const da = new Set((data || []).map((x: any) => String(x.dia_chi || "").normalize("NFC").toLowerCase().replace(/[\s.,/]+/g, " ").trim()).filter(Boolean)).size;
+  const thang = vn.getUTCMonth() + 1;
+  return { da, can: KS_CAN, thang, du: da >= KS_CAN, bao: da >= KS_CAN ? "" :
+    `Tháng ${thang} bạn đã khảo sát ${da}/${KS_CAN} căn. Khảo sát thêm ${KS_CAN - da} căn nữa là dùng được Edit Video tới hết tháng nha!` };
+}
 const KHACH_TOI_DA = 2;
 // 31/12/2026 (Di): giới hạn video/ngày cho riêng từng tài khoản = dòng "gioi_han:<id>" trong ev_cai_dat (vd anh Hiếu = 2). 0 = không giới hạn.
 const toiDaNgay = async (id: string, khach: boolean) => khach ? KHACH_TOI_DA : Math.max(0, Math.floor(Number(await setting("gioi_han:" + id)) || 0));
@@ -159,7 +174,7 @@ Deno.serve(async (req) => {
       case "me": {
         await admin.from("ev_ho_so").update({ last_login: new Date().toISOString() }).eq("id", me.id);
         return json({ profile: { ...me, approved: true }, github_ready: !!(await setting("github_token")),
-          han_muc: toiDa ? await hanMuc(me.id, toiDa) : null, con_cho: await conCho(me.id),
+          han_muc: toiDa ? await hanMuc(me.id, toiDa) : null, con_cho: await conCho(me.id), khao_sat: await khaoSat(me, nd.vai_tro),
           hv: true, session_claimed: true, other_device: false, same_browser: false });
       }
       case "claim":
@@ -218,6 +233,8 @@ Deno.serve(async (req) => {
 
       case "dispatch": {
         if (await conCho(me.id)) throw new HttpError(429, CHUA_MO);
+        const ks = await khaoSat(me, nd.vai_tro);
+        if (ks && !ks.du) throw new HttpError(429, ks.bao);
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
         if (toiDa) { const h = await hanMuc(me.id, toiDa); if (h.het) throw new HttpError(429, h.bao); }

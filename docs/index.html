@@ -384,6 +384,7 @@ let me = null, githubReady = false;
 let moLuc = Date.parse('2027-01-01T00:00:00+07:00'), choMo = null; // 29/12/2026 (Di): nút edit chỉ mở từ 0:00 01/01/2027, mọi vai trò; giờ lấy theo máy chủ (con_cho)
 const chuaMo = ()=> Date.now() < moLuc;
 let hanMuc = null; // 29/12/2026 (Di): vai Khách tối đa 2 video/ngày, máy chủ đếm và chặn; trang web chỉ hiện lại
+let khaoSat = null; // 31/12/2026 (Di): khảo sát đủ 6 căn/tháng mới edit được; máy chủ đếm và chặn (null = không áp dụng)
 
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),3000)}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -526,7 +527,7 @@ async function enterApp(fresh, tries=0){
       }
       await api('claim', {device: deviceName()});
     }
-    me = r.profile; githubReady = r.github_ready; hanMuc = r.han_muc || null;
+    me = r.profile; githubReady = r.github_ready; hanMuc = r.han_muc || null; khaoSat = r.khao_sat || null;
     if(typeof r.con_cho === 'number') moLuc = Date.now() + r.con_cho;
   }catch(e){
     if(e instanceof AuthErr) return;           // máy chủ đã báo hết phiên: đã hiện trang đăng nhập
@@ -653,11 +654,12 @@ function validate(){
   const ok = DRIVE.test($('#link').value.trim());
   const busy = LS.get('job_status','') === 'running';
   const het = !!(hanMuc && hanMuc.het);
-  const cho = chuaMo();
+  const cho = chuaMo(), thieuKs = !cho && !!khaoSat && !khaoSat.du;
   clearTimeout(choMo); if(cho) choMo = setTimeout(validate, Math.min(moLuc - Date.now() + 300, 3600e3)); // đúng giờ tự mở, không cần tải lại
-  $('#go').disabled = cho || !ok || !githubReady || selected.size===0 || busy || het;
-  $('#hanmuc').hidden = !hanMuc && !cho; $('#hanmuc').classList.toggle('het', cho || het && !busy);
+  $('#go').disabled = cho || thieuKs || !ok || !githubReady || selected.size===0 || busy || het;
+  $('#hanmuc').hidden = !hanMuc && !cho && !thieuKs; $('#hanmuc').classList.toggle('het', cho || thieuKs || het && !busy);
   if(cho){ $('#hanmuc').innerHTML = '🔒 <b>Edit Video Tự Động mở vào ngày 01/01/2027</b>'; $('#gohint').textContent = 'Bạn chờ thêm chút nha!'; return; }
+  if(thieuKs){ $('#hanmuc').innerHTML = '🔒 <b>'+esc(khaoSat.bao)+'</b>'; $('#gohint').textContent = 'Vào Trang chủ → Báo việc → Khảo sát nhà để khảo sát nha'; return; }
   if(hanMuc) $('#hanmuc').innerHTML = het && !busy ? '✅ <b>'+esc(hanMuc.bao)+'</b>' : `🎬 Hôm nay: <b>${hanMuc.da_dung}/${hanMuc.toi_da}</b> video`;
   $('#gohint').textContent = het && !busy ? '' : !githubReady ? (me&&me.role==='admin' ? 'Cần dán mã kết nối GitHub ở mục Quản lý bên dưới' : 'Máy edit chưa sẵn sàng, báo Admin nha')
     : !ok ? 'Cần dán link Drive hợp lệ' : selected.size===0 ? 'Chọn ít nhất 1 skill phong cách' :
@@ -697,7 +699,7 @@ $('#go').onclick = async ()=>{
     startPoll();
     $('#status').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(err){ toast(err.message);
-    if(me && me.khach){ try{ hanMuc = (await api('me')).han_muc || null; }catch(e){} validate(); if(hanMuc && hanMuc.het) return; }
+    if(me){ try{ const r = await api('me'); hanMuc = r.han_muc || null; khaoSat = r.khao_sat || null; }catch(e){} if(!me) return; validate(); if(hanMuc && hanMuc.het || khaoSat && !khaoSat.du) return; }
     $('#gohint').textContent = err.message; $('#go').disabled=false; }
 };
 
@@ -1265,7 +1267,7 @@ function notify(msg){
   await enterApp();
   // kiểm tra định kỳ: máy này còn là thiết bị đang đăng nhập không
   const check = async ()=>{ if(!me || document.hidden) return;
-    try{ const r = await api('me'); if(me && me.khach){ hanMuc = r.han_muc || null; validate(); } if(r.other_device || !r.session_claimed){ notify('Máy này đã bị đăng xuất'); await kick(); } }catch(e){} };
+    try{ const r = await api('me'); if(me){ hanMuc = r.han_muc || null; khaoSat = r.khao_sat || null; validate(); } if(r.other_device || !r.session_claimed){ notify('Máy này đã bị đăng xuất'); await kick(); } }catch(e){} };
   setInterval(check, 30000);
   document.addEventListener('visibilitychange', check);
 })();
