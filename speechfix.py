@@ -133,6 +133,40 @@ STUTTER = set("la co thi cua va o cai can minh em anh no voi cho nay de ma duoc 
               "hem duong dien ket so chu".split())
 
 
+def fix_price(words, facts=None, log=None):
+    """Nối số bị tách ("4" + ".1" -> "4.1") và sửa giá nghe nhầm: "8 đồng chính" -> "8 đồng 9";
+    "8 tầng chính" / "8 tầng 9" -> "8 đồng 9" khi con số đó sát giá trong tin đăng (nhà 5 tầng, giá 8.7 tỷ)."""
+    out = []
+    for w in words:
+        t = w["w"].strip()
+        if out and re.match(r"[.,]\d", t) and re.search(r"\d$", out[-1]["w"]) and w["s"] - out[-1]["e"] < 0.4:
+            out[-1] = dict(out[-1], w=out[-1]["w"] + t, e=w["e"])
+            continue
+        out.append(dict(w))
+    price = float((facts or {}).get("price") or 0)
+    for i in range(1, len(out) - 1):
+        m = re.fullmatch(r"\d{1,2}", out[i - 1]["w"].strip())
+        don = out[i]["w"].strip().lower()
+        x = re.fullmatch(r"(chính|chín|\d{1,2})([.,!?…]*)", out[i + 1]["w"].strip().lower())
+        if not m or not x or don not in ("đồng", "tầng", "tồng", "tổng"):
+            continue
+        n = "9" if x.group(1).startswith("chín") else x.group(1)
+        nxt = out[i + 2]["w"].strip().lower() if i + 2 < len(out) and not x.group(2) else ""
+        if x.group(1) == "chính" and re.match(r"(chủ|xác|diện|thức|giữa|là)\b", nxt):   # "6 đồng chính chủ gửi" là nói thật
+            continue
+        if don != "đồng":
+            if not price or abs(float(f"{m.group()}.{n}") - price) > 0.6 or re.match(r"(tầng|lầu|phòng|mét|m$|trệt|lửng|x$|pn|wc)", nxt):
+                continue
+        elif x.group(1).isdigit():
+            continue
+        old = " ".join(out[k]["w"].strip() for k in (i - 1, i, i + 1))
+        lead = re.match(r"\s*", out[i]["w"]).group()
+        out[i]["w"], out[i + 1]["w"] = lead + "đồng", re.match(r"\s*", out[i + 1]["w"]).group() + n + x.group(2)
+        if log:
+            log(f"Sửa giá nghe nhầm: “{old}” → “{m.group()} đồng {n}”")
+    return out
+
+
 def find_retakes(words, min_len=3, max_span=6.0, stutter=False):
     """Chỗ nói vấp rồi nói lại: cụm >= min_len chữ, ngay sau đó (cách <= 1 chữ) lặp lại y hệt.
     Trả về [(t0, t1)] là đoạn nói lần ĐẦU (bỏ đi, giữ lần nói lại cho trọn)."""

@@ -124,7 +124,7 @@ jobs:
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$id" || true
             done || true
           # ảnh bìa tự động cho đăng mạng xã hội (khung có tiêu đề + giá ở đầu video)
-          ffmpeg -y -loglevel error -ss 1.5 -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
+          ffmpeg -y -loglevel error -ss "$(cat work/bia_giay 2>/dev/null || echo 1.5)" -i "work/${JOB_ID}.mp4" -frames:v 1 -q:v 3 "work/${JOB_ID}-bia.jpg" || true
           # 19/12/2026: có khoá R2 → cất video vào kho kín Cloudflare R2 (robot đăng xong tự xoá, R2 tự dọn sau 3 ngày)
           if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$AWS_ACCESS_KEY_ID" ]; then
             EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"

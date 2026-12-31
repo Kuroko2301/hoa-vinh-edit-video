@@ -453,23 +453,27 @@ def split_top(overlays, words, base, cfg, nguon, tmp, log):
     if not overlays or not sp.get("enabled"):
         return overlays
     W, H, FPS = (int(cfg["output"][k]) for k in ("width", "height", "fps"))
-    h, n, out = int(sp.get("height", 800)), 0, []
+    h0, n, out = int(sp.get("height", 800)), 0, []
+    feather = max(1, int(sp.get("feather", 70)))   # bề dày mép dưới mờ dần
     marks = [t for t, _, _ in pins(words, 0, 1e9)]
     for j, o in enumerate(overlays):
         t0, L = o[2], o[3]
-        near = any(t0 - 1.2 <= t <= t0 + L for t in marks)
+        near = sp.get("all") or any(t0 - 1.2 <= t <= t0 + L for t in marks)
         if not near or n >= int(sp.get("max", 2)):
             out.append(o)
             continue
         ft = extras.face_top(base, [t0 + 0.2, t0 + L / 2, t0 + L - 0.2], W, H)
-        if ft is None or ft < h - 60:   # không thấy mặt hoặc mặt ở cao: để toàn khung như thường
+        h = h0
+        if sp.get("fit_face") and ft is not None:   # thu thấp lại cho phần đậm dừng ngay trên đầu người nói
+            h = max(int(sp.get("min_height", 560)), min(h0, ft + feather // 2))
+        if ft is None or ft < h - max(60, feather * 0.6):   # không thấy mặt hoặc mặt ở cao: để toàn khung như thường
             out.append(o)
             continue
         try:
             ins, flt = nguon(j, "0:v", "s")
             dst = os.path.join(tmp, f"nua_tren{j}.mp4")
             fc = (f"{flt};[s]scale={W}:{H},crop={W}:{h}:0:{(H - h) // 3},format=yuva420p,"
-                  f"geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*min(1,(H-Y)/70)'[t];"
+                  f"geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*min(1,(H-Y)/{feather})'[t];"
                   f"[1:v]setpts=PTS-STARTPTS[b];[b][t]overlay=0:0:shortest=1,format=yuv420p[v]")
             pipeline.run(["ffmpeg", "-y", "-v", "error"] + ins + ["-ss", f"{t0:.3f}", "-t", f"{L:.3f}", "-i", base,
                          "-filter_complex", fc, "-map", "[v]", "-an", "-r", str(FPS), "-c:v", "libx264",
