@@ -45,6 +45,7 @@ Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), ski
 | `broll.amenity`, `strict`, `name_match`: `auto` | Tách cảnh tiện ích khỏi cảnh đường phố; không chèn cảnh lệch lời; tên tệp ("vòng xoay lăng cha cả") khớp lời nói thì hiện đúng lúc |
 
 Skill đủ công đoạn (mẫu mặc định của Di): `skills/mau-mac-dinh.zip`.
+Từ 31/12/2026 đây là skill có sẵn duy nhất trên web (người mới vào chỉ thấy skill này). Muốn đổi mẫu: thay đúng tệp zip này.
 Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
 Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.

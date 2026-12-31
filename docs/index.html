@@ -374,7 +374,8 @@ const SB_URL = 'https://tvyitklexxtcbjyzjifp.supabase.co';
 const SB_KEY = 'sb_publishable_0sg-ypz1pOpBlouvkg-XqA_kB6WHKzv';
 const HV_PHIEN = 'hoavinh-phien-dang-nhap'; // chỗ app Hoa Vinh City cất phiên đăng nhập (cùng trang kuroko2301.github.io)
 const sb = supabase.createClient(SB_URL, SB_KEY, {auth:{persistSession:false, autoRefreshToken:false, detectSessionInUrl:false, storageKey:'ev-khong-dung'}});
-const BUILTIN = [{id:'sang-trong',name:'Skill mẫu – Sang trọng'},{id:'eva-review-nha',name:'EVA – Review nhà'}];
+// 31/12/2026 (Di): ai mới vào chỉ thấy skill "Mẫu mặc định" để dùng thử (tệp skills/mau-mac-dinh.zip, máy edit tự lấy).
+const BUILTIN = [{id:'mau-mac-dinh',name:'Mẫu mặc định'}];
 const KEEP_DAYS = 3;
 let skills = [];
 let selected = new Set(LS.get('selected', null) || []);

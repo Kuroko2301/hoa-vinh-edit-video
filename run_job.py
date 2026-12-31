@@ -81,11 +81,21 @@ def download_skill_drive(url, i, name):
     return dest
 
 
+# Skill có sẵn trên web nhưng là tệp ZIP đủ font + âm thanh (31/12/2026: mẫu cho anh em mới dùng thử)
+BUILTIN_ZIP = {"mau-mac-dinh": ("skills/mau-mac-dinh.zip", "Mẫu mặc định")}
+
+
 def skill_cfgs():
     cfgs = []
     for bid in json.loads(os.environ.get("BUILTIN") or "[]"):
         if bid in pipeline.BUILTIN_SKILLS:
             cfgs.append(dict(pipeline.BUILTIN_SKILLS[bid]))
+        elif bid in BUILTIN_ZIP:
+            path, name = BUILTIN_ZIP[bid]
+            cfg, note = pipeline.load_skill_zip(path, os.path.join(WORK, "skills", bid), name, log)
+            if note:
+                log(f"Skill '{name}': {note}")
+            cfgs.append(cfg)
     for i, s in enumerate(json.loads(os.environ.get("SKILLS") or "[]")):
         if s.get("url") or s.get("drive"):
             path = (download_skill_drive(s["drive"], i, s.get("name")) if s.get("drive")
