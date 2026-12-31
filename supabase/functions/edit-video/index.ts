@@ -53,16 +53,18 @@ const CHUA_MO = "Edit Video Tự Động bắt đầu từ ngày 01/01/2027, b�
 // 30/12/2026 (Di): mở sớm cho riêng từng tài khoản = dòng "mo_som:<id>" = "1" trong ev_cai_dat (hiện chỉ Trợ lý Di).
 const conCho = async (id: string) => Date.now() >= MO_EDIT || (await setting("mo_som:" + id)) === "1" ? 0 : MO_EDIT - Date.now();
 const KHACH_TOI_DA = 2;
+// 31/12/2026 (Di): giới hạn video/ngày cho riêng từng tài khoản = dòng "gioi_han:<id>" trong ev_cai_dat (vd anh Hiếu = 2). 0 = không giới hạn.
+const toiDaNgay = async (id: string, khach: boolean) => khach ? KHACH_TOI_DA : Math.max(0, Math.floor(Number(await setting("gioi_han:" + id)) || 0));
 const dauNgayVN = () => new Date(Math.floor((Date.now() + 7 * 3600e3) / 86400e3) * 86400e3 - 7 * 3600e3).toISOString();
-const HET_LUOT = `Bạn đã xong ${KHACH_TOI_DA} video ngày hôm nay rồi. Mai quay lại edit tiếp nha!`;
-const DU_LUOT = `Bạn đã dùng đủ ${KHACH_TOI_DA} lượt hôm nay, video đang được edit. Mai quay lại edit tiếp nha!`;
-async function luotKhach(uid: string) { // lượt hôm nay không lỗi, cũ trước mới sau
+const HET_LUOT = (n: number) => `Bạn đã xong ${n} video ngày hôm nay rồi. Mai quay lại edit tiếp nha!`;
+const DU_LUOT = (n: number) => `Bạn đã dùng đủ ${n} lượt hôm nay, video đang được edit. Mai quay lại edit tiếp nha!`;
+async function luotKhach(uid: string, toiDa: number) { // lượt hôm nay không lỗi, cũ trước mới sau
   const doc = async () => (await admin.from("ev_luot").select("id,run_id,status,created_at").eq("user_id", uid)
     .gte("created_at", dauNgayVN()).neq("status", "error").order("created_at").order("id")).data || [];
   let ds = await doc();
   // Khách đóng trang giữa chừng thì trạng thái còn cũ → hỏi lại máy edit trước khi báo hết lượt
   const treo = ds.filter((x: any) => x.status !== "done" && x.run_id);
-  if (ds.length >= KHACH_TOI_DA && treo.length) {
+  if (ds.length >= toiDa && treo.length) {
     await Promise.all(treo.map(async (x: any) => {
       try {
         const r = await gh(`/actions/runs/${x.run_id}`);
@@ -78,10 +80,10 @@ async function luotKhach(uid: string) { // lượt hôm nay không lỗi, cũ tr
   }
   return ds;
 }
-async function hanMuc(uid: string) {
-  const ds = await luotKhach(uid), xong = ds.filter((x: any) => x.status === "done").length;
-  return { toi_da: KHACH_TOI_DA, da_dung: ds.length, xong, het: ds.length >= KHACH_TOI_DA,
-    bao: ds.length < KHACH_TOI_DA ? "" : xong >= KHACH_TOI_DA ? HET_LUOT : DU_LUOT };
+async function hanMuc(uid: string, toiDa: number) {
+  const ds = await luotKhach(uid, toiDa), xong = ds.filter((x: any) => x.status === "done").length;
+  return { toi_da: toiDa, da_dung: ds.length, xong, het: ds.length >= toiDa,
+    bao: ds.length < toiDa ? "" : xong >= toiDa ? HET_LUOT(toiDa) : DU_LUOT(toiDa) };
 }
 
 const MXH = ["facebook_page", "instagram", "threads", "youtube"];
@@ -147,6 +149,7 @@ Deno.serve(async (req) => {
     if (!me || !me.active) throw new HttpError(403, "Edit video đang khoá, chưa được mở cho tài khoản này.");
     const khach = nd.vai_tro === "khach";
     me.khach = khach;
+    const toiDa = await toiDaNgay(me.id, khach);
     const isAdmin = me.role === "admin" && !khach;
     const body = await req.json().catch(() => ({}));
     const action = body.action as string;
@@ -156,7 +159,7 @@ Deno.serve(async (req) => {
       case "me": {
         await admin.from("ev_ho_so").update({ last_login: new Date().toISOString() }).eq("id", me.id);
         return json({ profile: { ...me, approved: true }, github_ready: !!(await setting("github_token")),
-          han_muc: khach ? await hanMuc(me.id) : null, con_cho: await conCho(me.id),
+          han_muc: toiDa ? await hanMuc(me.id, toiDa) : null, con_cho: await conCho(me.id),
           hv: true, session_claimed: true, other_device: false, same_browser: false });
       }
       case "claim":
@@ -217,7 +220,7 @@ Deno.serve(async (req) => {
         if (await conCho(me.id)) throw new HttpError(429, CHUA_MO);
         const url = String(body.drive_url || "").trim();
         if (!DRIVE.test(url)) throw new HttpError(400, "Link Google Drive không hợp lệ.");
-        if (khach) { const h = await hanMuc(me.id); if (h.het) throw new HttpError(429, h.bao); }
+        if (toiDa) { const h = await hanMuc(me.id, toiDa); if (h.het) throw new HttpError(429, h.bao); }
         const builtin = (Array.isArray(body.builtin) ? body.builtin : []).map(String).slice(0, 8);
         const zips: { path?: string; url?: string; hash?: string; drive?: string; name: string }[] = [];
         for (const s of (Array.isArray(body.skills) ? body.skills : []).slice(0, 8)) {
@@ -256,28 +259,28 @@ Deno.serve(async (req) => {
           crypto.randomUUID().slice(0, 5);
         const luot = { id: jobId, user_id: me.id, drive_url: url, skills: [...builtin, ...zips.map((z) => z.name)], status: "queued" };
         const boLuot = () => admin.from("ev_luot").delete().eq("id", jobId);
-        if (khach) {
+        if (toiDa) {
           // Giữ chỗ trước khi gọi máy edit, để bấm 2 máy / 2 lần cùng lúc cũng không vượt số lượt
           const { error } = await admin.from("ev_luot").insert(luot);
           if (error) throw new HttpError(500, "Chưa tạo được lượt edit: " + error.message);
-          if ((await luotKhach(me.id)).findIndex((x: any) => x.id === jobId) >= KHACH_TOI_DA) {
+          if ((await luotKhach(me.id, toiDa)).findIndex((x: any) => x.id === jobId) >= toiDa) {
             await boLuot();
-            throw new HttpError(429, DU_LUOT);
+            throw new HttpError(429, DU_LUOT(toiDa));
           }
         }
         const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST", body: JSON.stringify({
           ref: "main", return_run_details: true,
           inputs: { job_id: jobId, drive_url: url, builtin: JSON.stringify(builtin), skills: JSON.stringify(zips) },
-        }) }).catch(async (e) => { if (khach) await boLuot(); throw e; });
+        }) }).catch(async (e) => { if (toiDa) await boLuot(); throw e; });
         if (!r.ok && r.status !== 204) {
-          if (khach) await boLuot();
+          if (toiDa) await boLuot();
           const j = await r.json().catch(() => ({}));
           throw new HttpError(502, "Không gọi được máy edit: " + (j.message || r.status));
         }
         const runId = r.status === 200 ? ((await r.json().catch(() => ({}))).workflow_run_id ?? null) : null;
-        if (khach) await admin.from("ev_luot").update({ run_id: runId }).eq("id", jobId);
+        if (toiDa) await admin.from("ev_luot").update({ run_id: runId }).eq("id", jobId);
         else await admin.from("ev_luot").insert({ ...luot, run_id: runId });
-        return json({ job_id: jobId, run_id: runId, han_muc: khach ? await hanMuc(me.id) : null });
+        return json({ job_id: jobId, run_id: runId, han_muc: toiDa ? await hanMuc(me.id, toiDa) : null });
       }
 
       case "status": {
@@ -313,7 +316,7 @@ Deno.serve(async (req) => {
           job: await moJob({ ...job, status, video_url: video }),
           run: { status: run.status, conclusion: run.conclusion, started: run.run_started_at,
             updated: run.updated_at, html_url: isAdmin ? run.html_url : null },
-          steps, error, han_muc: khach && job.user_id === me.id && run.status === "completed" ? await hanMuc(me.id) : null,
+          steps, error, han_muc: toiDa && job.user_id === me.id && run.status === "completed" ? await hanMuc(me.id, toiDa) : null,
         });
       }
 
