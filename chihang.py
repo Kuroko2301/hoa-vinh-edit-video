@@ -55,13 +55,16 @@ def ne_mat(cfg, faces, covered, log):
         return
     y0, half = int(sub["y"]), int(sub["size"]) + 14
     best = None
-    for y in (y0, y0 + 70, y0 - 130, y0 - 260):
+    for y in (y0, y0 + 60, y0 - 130, y0 - 260):
         bad = sum(1 for f in fs if f[1] - 0.25 * f[3] < y + half and f[1] + f[3] > y - half) / len(fs)
         if best is None or bad < best[0] - 0.05:
             best = (bad, y)
     if best[1] != y0:
         log(f"Phụ đề dời từ {y0} sang {best[1]} để khỏi đè mặt")
         sub["y"] = best[1]
+        wm = cfg.get("watermark") or {}
+        if wm.get("style") == "chi_hang":      # chữ mờ luôn nằm dưới phụ đề, không chạm nhau
+            wm["y"] = max(int(wm.get("y", 1520)), best[1] + int(sub["size"]) + 98)
 
 
 def plan(S, cfg, highlights, base, form_t, log):
@@ -131,9 +134,9 @@ def _title(v, cfg, s, hook, t0, t1, ft, info, ding):
     price = gia_t(s["price"], bool(cfg["title"].get("exact_price"))) if s["price"] else ""
     rows = [(k, h) for k, h, ok in (("top", 178, top), ("sub", 112, sub), ("hook", 128, hook), ("spec", 158, spec or price)) if ok]
     H = sum(h for _, h in rows)
-    y0 = 250
+    y0 = 238
     room = (ft - 25 - y0) if ft else 760       # chỗ trống trên đầu người nói
-    k = max(0.74, min(1.0, room / H)) if H else 1.0
+    k = max(0.64, min(1.0, room / H)) if H else 1.0
     if room > H + 60:
         y0 += int(min(90, (room - H) / 2))
     y, t = float(y0), t0
