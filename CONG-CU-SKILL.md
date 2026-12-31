@@ -16,7 +16,10 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 | Phụ đề | `subtitles` (`through_form`: giữ phụ đề khi form đã hiện) | `style`: `tu_khoa` (chữ 2 tầng: chữ nhỏ có chân + TỪ KHOÁ to nghiêng gạch chân, đỏ cho số/giá/điểm mạnh, trắng cho phần khác; `keywords` thêm từ khoá riêng, `y`, `y_title`, `size`, `lead_size`); mặc định: `font`, `size`, `y`, `words_per_line`, `highlight` (màu chữ đang nói), `uppercase` |
 | Cảnh trám (B-roll) | `broll` | `mode`: `full` (toàn khung) / `card` (thẻ ngang, nền mờ); `placement`: `smart`; `match` (máy nhìn hình, chèn đúng lúc người nói nhắc tới cảnh đó), `min`, `max`, `length`, `start` |
 | Chuyển cảnh vào / ra cảnh trám | `broll.transition` | `enabled` (mặc định bật, `false` = cắt thẳng), `duration` (giây, 0.3), `names`: các kiểu dùng lần lượt, mặc định `WhipPan` (lia nhanh), `CrossZoom` (zoom xuyên), `LensPush` (đẩy ống kính). Hơn 400 kiểu khác xem ở gl-transitions.com, ghi đúng tên. Thêm `~` sau tên để chạy ngược (`InvertedPageCurl~` = lật trang phủ vào), `Cut` = cắt thẳng, `exit_names`: kiểu riêng lúc ra |
-| Cảnh trám nửa trên | `broll.split` | `enabled`, `height`, `max`: lúc nhắc tới địa điểm, cảnh trám chỉ nằm nửa trên, người nói vẫn thấy ở dưới |
+| Cảnh trám nửa trên | `broll.split` | `enabled`, `height`, `max`: lúc nhắc tới địa điểm, cảnh trám chỉ nằm nửa trên, người nói vẫn thấy ở dưới. `all`: mọi cảnh trám đều nằm nửa trên; `fit_face` + `min_height`: tự thu thấp để không che mặt; `feather`: bề dày mép dưới mờ dần (px) |
+| Ảnh bìa đầu video | `cover` | `enabled`, `duration` (0.1 giây): đặt khung bìa ở ngay khung hình đầu để TikTok / Facebook lấy làm ảnh bìa (dùng với `title.style` `mgd_selfie` / `mgd_toan_than`). Ảnh bìa tự động khi đăng bài cũng lấy khung này |
+| Số khổng lồ sau lưng người | `big_number` | `enabled`, `kinds` (`area`, `price`), `duration`, `height`: tách người bằng MODNet, con số phóng ra sau lưng người đúng lúc nói; không thấy người thì tự về nhãn thường |
+| Thương hiệu | `brand` | `name`, `tag` (`{quận}` tự thay bằng quận của căn), `watermark`, `y`, `size`, `opacity`, `color`, `outline`: tên trên form, ảnh bìa và chữ mờ suốt video |
 | Che số | `mask` | `aroll`, `broll`, `every`, `boxes` (vùng che tay), `fine_every` (cứ N nhịp soi kỹ tìm bảng số nhà nhỏ, lâu hơn khoảng 1,5 lần; 0 = tắt), `blue_plate` (dò thêm bảng số nhà men xanh theo màu, che được cả bảng bị hoa / dây điện che một phần; tự bật khi có `fine_every`), `carry` (số nhịp bám tiếp khi máy lỡ không đọc được) |
 | Khung giá / thẻ thông số / bản đồ | `price_box`, `spec_card`, `map` | bật `enabled` |
 | Logo | `logo` | `file`, `width`, `y`, `opacity` |
@@ -29,6 +32,13 @@ Kiểu **`hieu_thich_nha`** (đặt ở `subtitles.style` và `title.style`, fil
 chữ nhấn 1–3 dòng hiện từng từ theo lời nói (vàng: số, giá, điểm mạnh; trắng: địa danh, công năng), tự né mặt, canh giữa ở `x` 475 rộng `max_w` 690
 để chừa cột nút TikTok. `brand`: tên thương hiệu người nói xưng ở cuối. `sfx`: `gia` (nói giá), `so` (sổ hồng / xem nhà), `ten` (xưng tên).
 `broll.name_match`: tệp cảnh trám đặt tên theo địa danh (`aeon.mp4`, `nha ga t3.mp4`, `cho tan huong.mp4`) thì hiện đúng lúc nói tới nơi đó.
+
+Kiểu **`mgd_selfie`** và **`mgd_toan_than`** (đặt ở `title.style`, file `moigioiduy.py`):
+- `mgd_selfie`: tên đường nền khói đen + chữ viết tay cam phóng nhỏ dần (`title.script` để ghi sẵn) + diện tích đỏ viền kem; nhãn vàng có 3 mũi tên nháy,
+  thông số bậc thang, nhãn kính, giá vàng nổi, dấu tích xanh, nút Follow khi nói "theo dõi"; form băng nâu đỏ ngang khung có ảnh nhà (`form.y`, `form.fade`).
+- `mgd_toan_than`: nhãn cam + NHÀ N TẦNG + thẻ giá nghiêng `8.x Đ` (giá thật hiện sau), cặp chữ trắng - cam, thẻ lô đất THÔNG SỐ,
+  bản đồ OpenStreetMap thật màu nâu cam (`map.style`: `mgd`), thẻ giá xanh trượt từ trái. Không có form cuối.
+- Ảnh nhà trên form / bìa: cảnh trám giống mặt tiền nhất, không có thì lấy khung thấy rõ căn nhà trong video chính. `sfx` thêm: `boom` (số khổng lồ), `card`, `pop`.
 
 Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), skill khác muốn dùng thì ghi thêm:
 
@@ -50,3 +60,4 @@ Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn
 Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.
 Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-thich-nha.zip`.
+Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân).

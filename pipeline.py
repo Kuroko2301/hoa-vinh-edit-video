@@ -68,6 +68,12 @@ DEFAULTS = {
     "logo": {"file": "", "width": 360, "y": 1600, "opacity": 0.4},
     # Chữ tên thương hiệu mờ ngang ngực (kiểu "Từ khoá đỏ")
     "watermark": {"enabled": False, "text": "", "y": 1460, "size": 46, "opacity": 0.75, "color": "#E8232B"},
+    # Kiểu "Môi Giới Duy" (moigioiduy.py). cover: khung bìa nằm ở mấy phần mười giây đầu video để app lấy làm ảnh bìa;
+    # big_number: con số khổng lồ nằm sau lưng người nói; brand: tên thương hiệu trên form, bìa và chữ mờ
+    "cover": {"enabled": False, "duration": 0.1},
+    "big_number": {"enabled": False, "kinds": ["area", "price"], "duration": 3.0, "height": 820},
+    "brand": {"name": "", "tag": "", "watermark": True, "y": 1500, "size": 72, "opacity": 0.55, "color": "#FFFFFF",
+              "outline": "#3A3A3A"},
     "audio": {"denoise": True, "loudnorm": True, "music": "", "music_db": -22},
     "ending": {"fade": 0.3},
     # Phần thêm (extras.py), bật trong skill.json
@@ -1665,7 +1671,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1701,12 +1707,18 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         tl = [x for x in [loc, hook, t3] if x]
         title_price = price
     pnn = tit.get("enabled") and tit.get("style") == "phat_nha_ngon"
+    mgd = tit.get("enabled") and tit.get("style") in ("mgd_selfie", "mgd_toan_than")
     htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
     if htn:
         # Kiểu "Hiếu Thích Nhà": tiêu đề + chữ nhấn 1–3 dòng theo lời nói (hieuthichnha.py)
         import hieuthichnha
         title_end = hieuthichnha.events(ev, words, highlights, cfg, duration, form_t, info,
                                         fact_names(cfg.get("_facts") or {}), ass_color, ass_time, ass_escape, _text_w)
+    elif mgd:
+        # Kiểu "Môi Giới Duy" selfie / toàn thân (moigioiduy.py)
+        import moigioiduy
+        title_end = moigioiduy.events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass_time,
+                                      ass_escape, _text_w)
     elif pnn:
         # Kiểu "Phát Nhà Ngon": tiêu đề, chữ nhấn cặp, ghim địa điểm, bảng tóm tắt, chữ form (phatnhangon.py)
         import phatnhangon
@@ -1745,7 +1757,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if pnn or htn:
+    if pnn or htn or mgd:
         pass   # đã vẽ chung trong phatnhangon.events / hieuthichnha.events
     elif emp.get("enabled") and emp.get("style") == "board":
         import mograph
@@ -1989,7 +2001,7 @@ def stage_transcribe(workdir, log):
             break
         log(f"AI nghe sót khoảng {miss:.0f} giây lời nói" + (", nghe lại với gợi ý khác" if k < 2 else ""))
     words = speechfix.fix_words(words, cfg["whisper"].get("fix_words"), log)
-    S["words"] = fix_names(words, facts, log)
+    S["words"] = speechfix.fix_price(fix_names(words, facts, log), facts, log)
     _save(workdir, S)
 
 
@@ -2225,6 +2237,12 @@ def stage_broll(workdir, log):
         overlays = motion.chuyen_canh(base, overlays, cfg,
                                       lambda j, i, o_: broll_source(j, overlays[j], i, o_, cfg, W, H, FPS),
                                       nen, tmp, log, cover)
+    if (cfg.get("big_number") or {}).get("enabled") and is_video and not card_geom(cfg):
+        import moigioiduy
+        try:
+            overlays = moigioiduy.behind(S, cfg, base, overlays, W, H, FPS, tmp, log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Số sau người: bị lỗi, dùng nhãn thường ({e})")
     S.update(base=base, overlays=overlays)
     _save(workdir, S)
 
@@ -2256,7 +2274,15 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if frame and not os.path.isabs(frame):
         frame = os.path.join(HERE, frame)
     face_y = None
-    if form_t is not None and cfg["form"].get("style") == "phat_nha_ngon" and frame and os.path.exists(frame):
+    mgd = False
+    if cfg["title"].get("enabled") and cfg["title"].get("style") in ("mgd_selfie", "mgd_toan_than"):
+        import moigioiduy
+        mgd = True
+    if mgd:
+        if form_t is not None:
+            face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
+            ok = moigioiduy.make_form(S, cfg, highlights, form_png, face_y, tmp, log)
+    elif form_t is not None and cfg["form"].get("style") == "phat_nha_ngon" and frame and os.path.exists(frame):
         import phatnhangon
         face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
         ok = phatnhangon.make_form(cfg, form_png, frame, face_y, log)
@@ -2318,6 +2344,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             log("Thẻ thông số: " + ", ".join(f"{a} {b}" for a, b in w[2]) + f" lúc {w[0]:.1f}s")
         else:
             log("Thẻ thông số: chưa đủ thông số nên bỏ qua")
+    if mgd:
+        cards += moigioiduy.plan(S, cfg, highlights, base, form_t, tmp, log)
+        overlays = moigioiduy.bo_canh_bi_the_che(overlays, cards, S, log)
     boards = []
     mgc = cfg.get("mograph") or {}
     faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []
@@ -2452,10 +2481,30 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             idx += 1
         else:
             ins += ["-loop", "1", "-i", form_png]
-            fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d=0.35:alpha=1[fm]")
+            fin = max(0.01, float(cfg["form"].get("fade", 0.35)))
+            fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d={fin:.2f}:alpha=1[fm]")
             fg.append(f"[{cur}][fm]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
             idx += 1
         cur = "fmo"
+    cv = cfg.get("cover") or {}
+    if cv.get("enabled"):
+        # khung bìa ngay đầu video (mẫu Môi Giới Duy): TikTok / Facebook mặc định lấy khung đầu làm ảnh bìa
+        try:
+            import moigioiduy
+            cpng = os.path.join(tmp, "bia.png")
+            ftop = extras.face_top(base, [0.0, 0.1])
+            if moigioiduy.make_form(S, cfg, highlights, cpng, ftop, tmp, log):
+                cd = float(cv.get("duration", 0.1))
+                ins += ["-loop", "1", "-t", f"{cd + 0.1:.3f}", "-i", cpng]
+                fg.append(f"[{idx}:v]format=rgba[bia]")
+                fg.append(f"[{cur}][bia]overlay=0:0:enable='lt(t,{cd - 0.004:.3f})':eof_action=pass[biao]")
+                cur = "biao"
+                idx += 1
+                with open(os.path.join(workdir, "bia_giay"), "w") as fh:
+                    fh.write("0")
+                log(f"Ảnh bìa nằm trong {cd:.1f} giây đầu video")
+        except Exception as e:  # noqa: BLE001
+            log(f"Ảnh bìa đầu video: bị lỗi, bỏ qua ({e})")
     lg = cfg["logo"]
     if lg.get("file") and not os.path.isabs(lg["file"]) and os.path.exists(os.path.join(HERE, lg["file"])):
         lg["file"] = os.path.join(HERE, lg["file"])
