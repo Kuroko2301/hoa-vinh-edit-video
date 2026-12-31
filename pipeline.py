@@ -1818,8 +1818,10 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         y = sub["y"]
         for gi, g in enumerate(groups):
             toks = []
-            for w in g:
-                t = re.sub(r"[.,!?…]+$", "", apply_replace(ass_escape(w["w"]), rep))
+            for wi, w in enumerate(g):
+                nx = g[wi + 1]["w"] if wi + 1 < len(g) else (groups[gi + 1][0]["w"] if gi + 1 < len(groups) else "")
+                keep = re.match(r"\s*(lệ|mỉ|phú|số)\b", nx.lower())   # "tỷ lệ", "tỉ mỉ": không phải giá tiền
+                t = re.sub(r"[.,!?…]+$", "", apply_replace(ass_escape(w["w"]), {} if keep and w["w"].strip().lower() in ("tỷ", "tỉ") else rep))
                 toks.append(t.upper() if sub.get("uppercase") else t)
             g_end = groups[gi + 1][0]["s"] if gi + 1 < len(groups) else g[-1]["e"] + 0.5
             g_end = min(g_end, g[-1]["e"] + 0.8)

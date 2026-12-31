@@ -36,11 +36,11 @@ def kind_of(cfg):
 
 
 def gia(v, don="đ"):
-    """7.5 -> 7đ5, 4.95 -> 4đ95, 8 -> 8 TỶ."""
+    """7.5 -> 7đ5, 4.95 -> 4đ95, 8 -> 8 ĐỒNG (Di chọn: hai skill này không dùng chữ Tỷ)."""
     v = float(v)
     whole = int(v + 1e-6)
     frac = f"{v - whole:.3f}"[2:].rstrip("0")
-    return f"{whole}{don}{frac}" if frac else f"{whole} TỶ"
+    return f"{whole}{don}{frac}" if frac else f"{whole} ĐỒNG"
 
 
 def _dot(x):
@@ -115,7 +115,7 @@ def _so_layers(kind, s, fdirs, W, H, top, size_h):
     """Lớp số khổng lồ (RGBA) + tâm phóng to. Diện tích: 67 + m2 đỏ; giá: số nghiêng bóng đen + Chỉ / Đồng."""
     from PIL import Image, ImageDraw, ImageFilter
     import extras
-    big = _dot(s["area"]) if kind == "area" else gia(s["price"]).replace(" TỶ", "")
+    big = _dot(s["area"]) if kind == "area" else gia(s["price"]).replace(" ĐỒNG", "")
     fp = extras.find_font(fdirs, (F_COND[1],))
     fs = 1000
     f = extras.pil_font(fp, fs)
@@ -430,9 +430,10 @@ def _the_gia(cfg, s, it, path):
     f, g = _font(cfg, F_ITAL, 190), _font(cfg, F_ITAL, 96)
     w = f.getlength(num)
     y += 14
-    d.rectangle([x, y, x + w + 160, y + 206], fill=NAVY)
+    unit = "ĐỒNG" if num.isdigit() else "Đ"
+    d.rectangle([x, y, x + 44 + w + g.getlength(unit) + 36, y + 206], fill=NAVY)
     d.text((x + 24, y + 166), num, font=f, fill=YELLOW, anchor="ls")
-    d.text((x + 44 + w, y + 166), "TỶ" if num.isdigit() else "Đ", font=g, fill=YELLOW, anchor="ls")
+    d.text((x + 44 + w, y + 166), unit, font=g, fill=YELLOW, anchor="ls")
     y += 226
     if it.get("nego"):
         f = _font(cfg, F_ITAL, 52)
@@ -679,7 +680,7 @@ def bang_xanh(S, cfg, s, highlights, photo):
     d.rounded_rectangle([18, 18, 600, h - 18], 60, outline=(255, 214, 60, 150), width=3)
     spec = " | ".join(z for z in (_dot(s["dims"]).replace("M x ", " x ").rstrip("M") if s["dims"] else "",
                                   s.get("floors_short", "")) if z) or _hot(s, highlights)
-    price = f"{float(s['price']):.3f}".rstrip("0").rstrip(".") + " Tỷ" if s["price"] else ""
+    price = f"{float(s['price']):.3f}".rstrip("0").rstrip(".") + " Đồng" if s["price"] else ""
     rows = [r for r in ((s["street"] or s["district"], 128), (spec, 98)) if r[0]]
     y = 58
     for t, size in rows:
@@ -887,6 +888,8 @@ def _selfie(v, cfg, s, items, t0, tend, ft, info, ding, sfx, W):
                       F_WIDE, 118, "#E3121C", "#FFFFFF", 7, 3, max_w=860)
             else:
                 v.out(a + 0.3, b, 210, y, "Chỉ", F_SCRIPT, 200, "#E8FF2A", "#101010", 7, 4, max_w=300)
+                if gia(s["price"]).endswith(" ĐỒNG"):
+                    v.out(a + 0.45, b, 860, y, "Đồng", F_SCRIPT, 180, "#FFFFFF", "#101010", 7, 4, max_w=330)
             info["emphasis"].append(a)
             continue
         if k == "follow":
