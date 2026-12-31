@@ -114,6 +114,8 @@ def house_type(low):
         n = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:mét|m)\b", m.group(0))
         near = near or not n or _f(n.group(1)) <= 100
     rest = strip_distance(low)
+    if not re.search(r"mặt tiền|\bmtkd\b", rest) and re.search(r"\bhẻm\b(?!\s*(?:hông|sau|bên))", rest):
+        rest = rest.replace("mặt phố", " ")   # nút "Mặt phố" của app, còn mô tả ghi rõ nhà trong hẻm
     for pat, label, loai in STRONG:
         m = re.search(pat, rest)
         if near and not label.startswith(("HẺM", "XE HƠI")):
@@ -228,7 +230,8 @@ def _street(text):
     """Tên đường sau chữ 'đường/phố/mặt tiền': từ viết hoa hoặc mã chữ+số (S1, D2), dừng ở số thuần."""
     stop = {"mọi", "và", "có", "nhà", "giá", "quận", "phường", "thông", "lên", "ra", "vào", "rộng", "nhựa"}
     found = []
-    for m in re.finditer(r"(?i)\b(đường|phố)[ \t]+([^\n,.;:()\-–]+)", text):
+    # "Mặt phố" + "Kinh doanh" (hoặc "Ô tô", "Thang máy"...) là các nút của app nhà nằm cạnh nhau, không phải tên phố "Kinh"
+    for m in re.finditer(r"(?i)\b(đường|phố)[ \t]+(?!(?:kinh doanh|[ôo] ?tô|dòng tiền|thang máy|lô góc|căn góc)\b)([^\n,.;:()\-–]+)", text):
         toks = []
         for t in m.group(2).split():
             tl = t.lower()
@@ -472,6 +475,14 @@ def parse_facts(text, log=None):
         F["rooms"] = int(m.group(1))
     codes = _code_lines(text)
     st = _street(text)
+    if codes:
+        # dòng mã tin luôn ghi đúng đường của căn nhà; "đường / phố X" trong mô tả có thể là đường gần đó.
+        # Hai tên na ná nhau là máy đọc lệch vài chữ: giữ tên trong mô tả như trước
+        import difflib
+        ck, sk = strip_accents(codes[0]["street"]).lower().strip(), strip_accents(st or "").lower()
+        if st and re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", ck) and ck not in sk and sk not in ck and \
+                difflib.SequenceMatcher(None, ck, sk).ratio() < 0.7:
+            st = None
     if not st and codes:
         # tên đường trong dòng mã tin, thêm cả "Ra Mặt Tiền Luỹ Bán Bích -" ở dòng tiêu đề (thường đủ dấu hơn)
         key = strip_accents(codes[0]["street"]).lower()
@@ -509,7 +520,22 @@ def parse_facts(text, log=None):
             F["dims"] = (c["w"], c["l"])
         if 1 <= c["floors"] <= 15:
             # số tầng trong mã tin là số chủ nhà đăng (tính cả sân thượng): tin hơn đếm "1 trệt 2 lầu"
-            F["floors"] = max(F.get("floors") or 0, c["floors"])
+            # máy đọc ảnh hay nhầm "3 lầu" thành "5 lầu": tin có ghi "N tầng" đúng bằng mã tin, hoặc đếm dư
+            # hơn 1 tầng thì theo mã tin, và sửa lại số lầu cho khớp
+            said = {int(x) for x in re.findall(r"\b(\d{1,2})\s*tầng\b(?!\s*(?:lầu|lửng|hầm))", low)}
+            have = F.get("floors") or 0
+            if have > c["floors"] and (said == {c["floors"]} or have > c["floors"] + 1):
+                if log:
+                    log(f"Số tầng trong ảnh tin không khớp nhau: mã tin {c['floors']}, mô tả {have}. Lấy {c['floors']}")
+                F["floors"] = c["floors"]
+                ms = re.search(r"(\d) Lầu", F.get("structure") or "")
+                lau = int(ms.group(1)) - (have - c["floors"]) if ms else 0
+                if lau > 0:
+                    F["structure"] = F["structure"].replace(ms.group(0), f"{lau} Lầu")
+                else:
+                    F.pop("structure", None)
+            else:
+                F["floors"] = max(have, c["floors"])
         F.setdefault("price", c["price"])
     m = re.search(r"nở hậu\s*" + NUM, low)
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
