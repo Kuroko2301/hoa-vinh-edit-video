@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 
+import chu3tang
 import phatnhangon as pnn
 
 F_COND = ("Anton", "Anton-Regular.ttf")
@@ -180,7 +181,12 @@ def behind(S, cfg, base, overlays, W, H, FPS, tmp, log):
         # số cao gần nửa khung, đầu người che phần dưới của số
         size_h = float(bn.get("height", 820))
         top = max(300.0, min(ft - size_h * 0.5, 620.0))
-        layer, c, _ = _so_layers(k, s, cfg["_fonts_dirs"], W, H, top, size_h)
+        lop = chu3tang.bat(cfg)
+        if lop:
+            layer, top, size_h = chu3tang.lop_so(s, cfg["_fonts_dirs"], W, H, ft)
+            c = (W / 2, top + size_h / 2)
+        else:
+            layer, c, _ = _so_layers(k, s, cfg["_fonts_dirs"], W, H, top, size_h)
         rgba = np.asarray(layer).astype(np.float32)
         rgb, al = rgba[..., :3].copy(), rgba[..., 3] / 255.0
         fps = 30 if FPS >= 50 else FPS
@@ -194,7 +200,7 @@ def behind(S, cfg, base, overlays, W, H, FPS, tmp, log):
                                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", dst],
                               stdin=subprocess.PIPE)
         # máy hay nhận nhầm mảng tường ngay trên đầu là người: trên đỉnh đầu ~90 px thì số luôn nằm trước
-        tran = np.clip((np.arange(H, dtype=np.float32) - (ft - 100)) / 40, 0, 1)[:, None]
+        tran = np.clip((np.arange(H, dtype=np.float32) - (ft - (45 if lop else 100))) / 40, 0, 1)[:, None]
         n, miss, m, ok = 0, 0, None, True
         step = max(1, round(FPS / fps))
         try:
@@ -217,7 +223,15 @@ def behind(S, cfg, base, overlays, W, H, FPS, tmp, log):
                 z = 1 + 2.4 * (1 - min(1, t / 0.3)) ** 2 + (0.03 * math.sin((t - 0.3) / 0.16 * math.pi)
                                                             if 0.3 < t < 0.46 else 0)
                 fade = min(1.0, t / 0.1, max(0.0, (L - t) / 0.15))
-                if z > 1.001:
+                if lop:   # chữ 3 tầng: mờ nhoè rồi rõ dần, trôi nhẹ xuống
+                    q = min(1.0, max(0.0, (t - 0.22) / 0.3))
+                    fade = min(q, max(0.0, (L - t) / 0.22))
+                    a_, c_ = al, rgb
+                    if q < 1:
+                        r_ = 1 + 2 * int(round(14 * (1 - q)))
+                        M = np.float32([[1, 0, 0], [0, 1, -16 * (1 - q)]])
+                        a_ = cv2.warpAffine(cv2.GaussianBlur(al, (r_, r_), 0), M, (W, H))
+                elif z > 1.001:
                     M = np.float32([[z, 0, c[0] * (1 - z)], [0, z, c[1] * (1 - z)]])
                     a_ = cv2.warpAffine(al, M, (W, H))
                     c_ = cv2.warpAffine(rgb, M, (W, H), borderMode=cv2.BORDER_REPLICATE)
@@ -240,7 +254,7 @@ def behind(S, cfg, base, overlays, W, H, FPS, tmp, log):
         if len(keep) < len(overlays):
             log(f"Bỏ {len(overlays) - len(keep)} cảnh trám nằm đè lên đoạn số sau người")
         keep.append((dst, dict(pipeline.probe(dst), kind="video"), t0, L, 0.0))
-        S["mgd_num"] = {"t0": t0, "t1": t0 + L, "kind": k, "top": top, "ft": ft}
+        S["mgd_num"] = {"t0": t0, "t1": t0 + L, "kind": k, "top": top, "ft": ft, "cao": size_h}
         log(f"Số {'diện tích' if k == 'area' else 'giá'} nằm sau người lúc {t0:.1f}–{t0 + L:.1f}s")
         return sorted(keep, key=lambda o: o[2])
     return overlays
@@ -272,7 +286,8 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     tend = min(float(cfg["title"].get("duration", 5.0)), lim - 0.5)
     items, num = [], S.get("mgd_num")
     if num:
-        items.append({"kind": "num", "t0": num["t0"], "t1": num["t1"], "what": num["kind"], "top": num["top"]})
+        items.append({"kind": "num", "t0": num["t0"], "t1": num["t1"], "what": num["kind"], "top": num["top"],
+                      "cao": num.get("cao", 0)})
     first = {}
     for h in _said(words, ["area", "dims", "floors", "rooms", "alley", "price"], s["area"]):
         if h["t"] > tend:
@@ -284,7 +299,9 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
         first["dims"] = min(t_ngang[0], first.get("dims", 1e9))
     pins = pnn.pins(words, tend + 0.1, lim - 1.3)
     nego = "CÒN THƯƠNG LƯỢNG" if s["nego"] else ""
-    if selfie:
+    if selfie and chu3tang.bat(cfg):
+        chu3tang.xep(words, s, first, pins, pnn.points(words), low, tend, lim, items, num, dur, _place)
+    elif selfie:
         if s["price"] and s["price_said"] and s["price_said"][-1] > tend and not (num and num["kind"] == "price"):
             _place(items, s["price_said"][-1], 3.0, lim, 4.0, "gia", text=f"CHỈ {gia(s['price'])}" + (" TL" if nego else ""))
         if "dims" in first and s["dims"]:
@@ -351,7 +368,9 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
         it["ft"] = extras.face_top(base, [it["t0"] + 0.2, (it["t0"] + it["t1"]) / 2, it["t1"] - 0.2])
     ft = extras.face_top(base, [0.3, tend * 0.35, tend * 0.65, tend - 0.2])
     cfg["_mgd"] = {"s": s, "items": items, "tend": tend, "ft": ft}
-    log("Chữ nhấn / thẻ: " + (", ".join(f"{i['kind']} {i['t0']:.1f}s" for i in items) or "không có"))
+    if selfie and chu3tang.bat(cfg) and form_t is not None:
+        cfg["_mgd"]["ft_form"] = extras.face_top(base, [form_t + x for x in (0.5, 2.0, 4.0, 6.0, 8.0) if form_t + x < dur - 0.1])
+    log("Chữ nhấn / thẻ: " + (", ".join(f"{i['txt'][1] if i.get('txt') else i['kind']} {i['t0']:.1f}s" for i in items) or "không có"))
     cards = []
     for i, it in enumerate(items):
         if it["kind"] == "lo_dat":
@@ -844,6 +863,9 @@ def events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass
     ding = sfx.setdefault("ding", [])
     cv = cfg.get("cover") or {}
     t0 = (float(cv.get("duration", 0.1)) if cv.get("enabled") else 0.0) + 0.1
+    if kind_of(cfg) == "mgd_selfie" and chu3tang.bat(cfg):
+        chu3tang.ve(v, cfg, s, items, t0, tend, ft, info, ding, sfx, words, form_t, duration)
+        return tend
     _thuong_hieu(v, cfg, duration)
     if kind_of(cfg) == "mgd_selfie":
         _selfie(v, cfg, s, items, t0, tend, ft, info, ding, sfx, W)

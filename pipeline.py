@@ -1830,6 +1830,12 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
             if sub.get("max_w"):   # đo đúng bề rộng font, chừa cột nút TikTok bên phải
                 size = _fit_fs(cfg, (sub.get("font_file") or "BeVietnamPro-Black.ttf",), sub["size"], line_txt,
                                float(sub["max_w"]))
+            if sub.get("soft"):   # cả cụm một màu, hiện và tan nhẹ (mẫu 3 tầng)
+                s0 = g[0]["s"]
+                if g_end > s0 and not busy(s0, g_end) and not (sub.get("skip_title") and s0 < title_end):
+                    ev(f"Dialogue: 1,{ass_time(s0)},{ass_time(g_end)},Sub,,0,0,0,,"
+                       f"{{\\an5\\pos({W // 2},{y})\\fs{size}\\fad(70,60)}}{line_txt}")
+                continue
             for wi, w in enumerate(g):
                 s = w["s"] if wi else g[0]["s"]
                 e = g[wi + 1]["s"] if wi + 1 < len(g) else g_end
