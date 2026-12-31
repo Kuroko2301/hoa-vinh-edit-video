@@ -46,6 +46,12 @@ Kiểu **`chi_hang`** (đặt ở `title.style`, `emphasis.style`, `form.style`,
 - `subtitles.style`: `o_do`: phụ đề 1–2 dòng in hoa nghiêng, ô đỏ (`highlight`) chạy theo từ đang nói; tự đổi độ cao nếu đè mặt; "8 tỷ 9" viết gọn "8T9".
 - `watermark`: `text`, `x`, `y`, `size`, `opacity`: tên thương hiệu mờ suốt video.
 
+Kiểu **`cuong`** (đặt ở `title.style`, `emphasis.style`, file `cuong.py`): tiêu đề và chữ nhấn là thẻ hình xanh – vàng.
+- Tiêu đề có ngay từ khung hình đầu: `lead` ("Nhà phố") / tên đường – quận / viên xanh kích thước + thẻ vàng giá `6.x TỶ` (`exact_price`: true thì hiện đúng giá), giữ `duration` giây.
+- Thẻ hiện đúng lúc nói: Kết cấu, Phòng ngủ | Vệ sinh, Ngang | Dài, giá, hẻm / mặt tiền, pháp lý, điểm mạnh, "Liên hệ XEM NHÀ"; danh sách "Vị trí" đánh số
+  thêm dòng khi nói tới chỗ mới, tự ghép khoảng cách ("Chợ Tân Hương 200m"). Thẻ tự dời hoặc thu nhỏ để không che mặt.
+- `sfx.cg`: tiếng lúc thẻ hiện, `sfx.ding`: tiếng lúc thẻ giá hiện. Không có form cuối.
+
 Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), skill khác muốn dùng thì ghi thêm:
 
 | Mục trong skill.json | Tác dụng |
@@ -69,3 +75,4 @@ Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip
 Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-thich-nha.zip`.
 Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân). Chữ thương hiệu: Selfie "MÔI GIỚI DI", Toàn thân "MÔI GIỚI DUY". Hai skill viết giá bằng "Đồng", không dùng "Tỷ".
 Skill Chị Hằng – Nhà Chính Chủ (theo 8 video mẫu 31/12): `skills/chi-hang-nha-chinh-chu.zip`. Giá viết "T" thay "Tỷ", không hiện mã số căn, không sửa giọng (`voice_fix` tắt).
+Skill Anh Cường – Thẻ xanh vàng (theo 8 video mẫu 31/12, bám kiểu của 5 video tháng 12): `skills/anh-cuong-the-xanh-vang.zip`. Không form cuối, không logo, không sửa giọng (`voice_fix` tắt).

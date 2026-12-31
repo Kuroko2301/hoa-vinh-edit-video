@@ -241,13 +241,13 @@ POINTS = [
 ]
 
 
-def points(words):
+def points(words, bang=None):
     low, starts = "", []
     for w in words:
         starts.append(len(low))
         low += unicodedata.normalize("NFC", w["w"].strip()).lower() + " "
     out = []
-    for pat, big, small in POINTS:
+    for pat, big, small in bang or POINTS:
         for m in re.finditer(pat, low):
             if re.search(r"(?:không|chưa|chẳng)(?: \w+){0,2} $", low[max(0, m.start() - 22):m.start()]):
                 continue
