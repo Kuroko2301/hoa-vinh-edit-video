@@ -28,6 +28,10 @@ FILLER_WORDS = ["tram", "broll", "b-roll", "canh", "source", "phu", "chen"]
 # ---------------------------------------------------------------- skill ----
 DEFAULTS = {
     "name": "Mặc định",
+    # smart: tự xem hết tệp trong Drive để nhận ra video review (dài nhất, có người nói), cảnh trám, hình app (macdinh.py)
+    "input": {"smart": False},
+    # làm sáng nhẹ gương mặt người nói (macdinh.py); amount 0–1, target = độ sáng mặt mong muốn
+    "face_light": {"enabled": False, "amount": 0.5, "target": 150},
     "output": {"width": 1080, "height": 1920, "fps": 30, "crf": 20, "preset": "veryfast"},
     "whisper": {"model": "medium", "language": "vi", "prompt": ""},
     "cut": {
@@ -676,7 +680,8 @@ def looks_like_listing(path, log=None):
             im = im.resize((1000, round(im.height * 1000 / im.width)))
         tmp = path + ".probe.png"
         im.save(tmp)
-        r = subprocess.run(["tesseract", tmp, "-", "-l", "eng"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["tesseract", tmp, "-", "-l", "eng"], capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, OMP_THREAD_LIMIT="1"))
         os.remove(tmp)
     except Exception as e:  # noqa: BLE001
         if log:
@@ -760,7 +765,7 @@ def fetch_drive_file(file_id, path, log, waits=DRIVE_WAITS):
     return False
 
 
-def download_drive(url, dest, log):
+def download_drive(url, dest, log, smart=False):
     """Tải từ Drive. Trả về (danh sách tệp, voice hoặc None, danh sách cảnh trám hoặc None)."""
     import gdown
     os.makedirs(dest, exist_ok=True)
@@ -769,13 +774,19 @@ def download_drive(url, dest, log):
         if not out:
             raise RuntimeError("Không tải được tệp. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
         return [out], None, None
+    if smart:
+        import macdinh
     listing = gdown_call(gdown.download_folder, url=url, output=dest, quiet=True, remaining_ok=True,
                                     use_cookies=False, skip_download=True)
     if not listing:
         raise RuntimeError("Không đọc được thư mục. Kiểm tra quyền 'Bất kỳ ai có đường liên kết'.")
     items = {os.path.relpath(it.local_path, dest): it for it in listing}
-    plan = plan_eva_folder(list(items), log)
-    if plan:
+    plan = None if smart else plan_eva_folder(list(items), log)
+    if smart:
+        want = macdinh.wanted(items, log)
+        if not want:
+            raise RuntimeError("Thư mục Drive không có video / ảnh nào.")
+    elif plan:
         want = [plan[0]] + plan[1] + plan[2]
     else:
         # thư mục để chung: tải video/ảnh/tệp chữ, bỏ thư mục "Video gốc"/"Đã edit"
@@ -804,6 +815,8 @@ def download_drive(url, dest, log):
         plan = (plan[0], [r for r in plan[1] if r not in missed], plan[2])
         log(f"Bỏ qua {len(missed)} cảnh trám không tải được: " + ", ".join(os.path.basename(r) for r in missed))
     log(f"Đã tải {len(got)} tệp từ Drive")
+    if smart:
+        return (got,) + macdinh.sort_files(dest, got, log)
     if plan:
         return (got, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],
                 [os.path.join(dest, r) for r in plan[2]])
@@ -883,7 +896,7 @@ def classify(files, log, voice_hint=None, filler_hint=None):
     if voice_hint and voice_hint in infos:
         hint = [os.path.splitext(f)[0] + ".jpg" if f.lower().endswith((".heic", ".heif")) else f
                 for f in (filler_hint or [])]
-        fl = [(f, infos[f]) for f in hint if f in infos and infos[f]["kind"] in ("video", "image")]
+        fl = [(f, dict(infos[f], name=os.path.basename(f))) for f in hint if f in infos and infos[f]["kind"] in ("video", "image")]
         log(f"Voice gốc: {os.path.basename(voice_hint)} ({infos[voice_hint]['duration']:.0f}s) · Cảnh trám: {len(fl)} tệp")
         return voice_hint, infos[voice_hint], fl
     named = [f for f in cands if score(f)[0] and not score(f)[1]]
@@ -953,7 +966,10 @@ def plan_cuts(words, total, cfg, log):
     if c.get("enabled", True):
         import speechfix
         if c.get("retakes", True):
-            rt = speechfix.find_retakes(kept)
+            rt = speechfix.find_retakes(kept, stutter=bool(c.get("stutter")))
+            if c.get("stutter"):
+                in_rt = {k for _, _, i0, i1 in rt for k in range(i0, i1)}
+                rt = sorted(rt + [x for x in speechfix.say_again(kept) if not in_rt & set(range(x[2], x[3]))])
             if rt:
                 drop_idx = set()
                 for t0, t1, i0, i1 in rt:
@@ -967,6 +983,7 @@ def plan_cuts(words, total, cfg, log):
             remove += st
             if st:
                 log(f"Cắt {len(st)} chỗ ngân / ngập ngừng dính vào chữ")
+        remove += [tuple(x) for x in c.get("_quiet") or []]
     if not kept:
         log("Không nghe được lời nói, giữ nguyên âm thanh")
         return [(0.0, total)], [], total
@@ -1043,6 +1060,11 @@ def _fmt(v):
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+def is_discount(low, pos):
+    """Số tiền ngay sau vị trí pos là mức GIẢM ("chủ giảm sâu tới 4 đồng", "bớt 500 triệu"), không phải giá bán."""
+    return re.search(r"(?:giảm|bớt|hạ|chênh|lỗ)(?:(?!\b(?:còn|xuống|giá chào|giá bán)\b)[^\d.?!]){0,24}$", low[max(0, pos - 40):pos]) is not None
+
+
 def find_highlights(words):
     """Tìm giá, diện tích, kích thước, số tầng, phòng ngủ, quận/phường trong lời nói."""
     text, starts = "", []
@@ -1064,6 +1086,8 @@ def find_highlights(words):
     for m in re.finditer(lead_re + NUM + r"\s*(tỷ|tỉ|đồng(?!\s*hồ))(?:\s*(rưỡi|\d{1,3})(?![\d.,]*\s*(?:mét|m\b|tầng|lầu|phòng))|,\s*(\d)(?=\s*(?:thôi|nha|nhé|ạ|à|[.,!?]|$)))?(?:\s*triệu)?", low):
         v = _f(m.group(2))
         if m.group(3).startswith("đồng") and not (1 <= v < 100):
+            continue
+        if is_discount(low, m.start()):
             continue
         extra = m.group(4) or m.group(5)   # "7 đồng, 6 thôi" (Whisper chèn dấu phẩy)
         if extra == "rưỡi":
@@ -1089,7 +1113,7 @@ def find_highlights(words):
         return re.search(r"(xây|lên được|nâng|cấp phép|giấy phép)[^.]{0,20}$", low[max(0, pos - 28):pos]) is not None
 
     tret = []
-    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*lầu)?", low):
+    for m in re.finditer(r"(\d)\s*trệt(?:[\s,]{0,3}(\d)\s*lửng)?(?:[\s,]{0,3}(\d)\s*(?:tầng\s*)?lầu)?", low):
         if not (m.group(2) or m.group(3)):
             continue
         if _could_build(m.start()):
@@ -1766,7 +1790,10 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     elif sub.get("enabled") and words:
         n = max(1, int(sub.get("words_per_line", 4)))
         groups, cur = [], []
-        for w in words:
+        if sub.get("words_min"):
+            import macdinh
+            groups = macdinh.groups(words, int(sub["words_min"]), n)
+        for w in words if not groups else []:
             brk = cur and (len(cur) >= n or w["s"] - cur[-1]["e"] > 0.6 or re.search(r"[.,!?…]$", cur[-1]["w"]))
             if brk:
                 groups.append(cur)
@@ -1786,6 +1813,9 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
             g_end = min(g_end, g[-1]["e"] + 0.8)
             line_txt = " ".join(toks)
             size = fit_size(line_txt, sub["size"])
+            if sub.get("max_w"):   # đo đúng bề rộng font, chừa cột nút TikTok bên phải
+                size = _fit_fs(cfg, (sub.get("font_file") or "BeVietnamPro-Black.ttf",), sub["size"], line_txt,
+                               float(sub["max_w"]))
             for wi, w in enumerate(g):
                 s = w["s"] if wi else g[0]["s"]
                 e = g[wi + 1]["s"] if wi + 1 < len(g) else g_end
@@ -1828,7 +1858,7 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
     log("Skill đang dùng: " + cfg["name"])
     src = os.path.join(workdir, "src")
     os.makedirs(os.path.join(workdir, "tmp"), exist_ok=True)
-    res = download_drive(drive_url, src, log)
+    res = download_drive(drive_url, src, log, bool((cfg.get("input") or {}).get("smart")))
     if not isinstance(res, tuple):
         res = (res, None, None)
     files, vh, fh = res[:3]
@@ -1850,6 +1880,24 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
         raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
     _save(workdir, {"cfg": cfg, "voice": voice, "vinfo": vinfo, "fillers": fillers, "facts": facts,
                     "listing": listing})
+
+
+def missed_speech(words, audio, win=8.0):
+    """Whisper có bỏ sót lời không: tìm khoảng `win` giây nói liên tục (VAD) mà gần như không ra chữ nào.
+    Trả về tổng số giây bị sót."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        ts = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=500))
+    except Exception:  # noqa: BLE001
+        return 0.0
+    lost, t, end = 0.0, 0.0, len(audio) / 16000
+    while t < end:
+        sp = sum(max(0.0, min(x["end"] / 16000, t + win) - max(x["start"] / 16000, t)) for x in ts)
+        n = sum(1 for w in words if t <= w["s"] < t + win)
+        if sp >= 0.6 * win and n < 1.2 * sp:
+            lost += sp
+        t += win
+    return lost
 
 
 def fact_names(facts):
@@ -1922,9 +1970,24 @@ def stage_transcribe(workdir, log):
     wav = os.path.join(tmp, "voice16k.wav")
     run(["ffmpeg", "-y", "-v", "error", "-i", S["voice"], "-vn", "-ac", "1", "-ar", "16000", wav], log)
     facts = S.get("facts") or {}
-    wcfg = dict(cfg, whisper=dict(cfg["whisper"], prompt=whisper_prompt(cfg, facts)))
     import speechfix
-    words = speechfix.drop_hallucinations(transcribe(wav, wcfg, log), log)
+    import macdinh
+    natural = macdinh.natural_prompt(facts, S.get("listing"))
+    first = natural if cfg["whisper"].get("prompt_style") == "natural" else whisper_prompt(cfg, facts)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16le", "-"], capture_output=True).stdout
+    import numpy as np
+    audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+    words, lost = [], 1e9
+    for k, pr in enumerate((first, "" if first == natural else natural, "")):
+        if k == 2 and first == natural:
+            break
+        got = speechfix.drop_hallucinations(transcribe(wav, dict(cfg, whisper=dict(cfg["whisper"], prompt=pr)), log), log)
+        miss = missed_speech(got, audio)
+        if miss < lost:
+            words, lost = got, miss
+        if miss < 4:
+            break
+        log(f"AI nghe sót khoảng {miss:.0f} giây lời nói" + (", nghe lại với gợi ý khác" if k < 2 else ""))
     words = speechfix.fix_words(words, cfg["whisper"].get("fix_words"), log)
     S["words"] = fix_names(words, facts, log)
     _save(workdir, S)
@@ -1934,6 +1997,14 @@ def stage_cut(workdir, log):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     voice, vinfo, words = S["voice"], S["vinfo"], S["words"]
     total = vinfo["duration"]
+    if cfg["cut"].get("by_audio") and cfg["cut"].get("enabled", True):
+        import macdinh
+        import numpy as np
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(tmp, "voice16k.wav"), "-f", "s16le", "-"],
+                             capture_output=True).stdout
+        cfg["cut"]["_quiet"] = macdinh.quiet_gaps(np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0, words,
+                                                  float(cfg["cut"]["max_gap"]))
+        log(f"Đo âm thanh: thấy {len(cfg['cut']['_quiet'])} chỗ ngập ngừng / im lặng để cắt gọn")
     segs, new_words, new_dur = plan_cuts(words, total, cfg, log)
     is_video = bool(vinfo.get("video"))
     voice_wav = os.path.join(tmp, "voice_cut.wav")
@@ -2043,6 +2114,13 @@ def stage_broll(workdir, log):
     if (cfg.get("mask") or {}).get("enabled"):
         stage_mask(S, cfg, W, H, FPS, tmp, log)
         _save(workdir, S)
+    if (cfg.get("face_light") or {}).get("enabled"):
+        import macdinh
+        try:
+            macdinh.face_light(S, cfg, W, H, FPS, tmp, log)
+            _save(workdir, S)
+        except Exception as e:  # noqa: BLE001
+            log(f"Sáng mặt: bị lỗi, giữ nguyên ({e})")
     fillers, new_dur, is_video, aroll = S["fillers"], S["new_dur"], S["is_video"], S["aroll"]
     bl = cfg["broll"]
     overlays = []
@@ -2103,8 +2181,11 @@ def stage_broll(workdir, log):
                 if bl.get("match", True):
                     try:
                         import brollmatch
-                        scenes = [brollmatch.scene_scores(f, fi["kind"], fi.get("duration") or 0.0, log)
+                        scenes = [brollmatch.scene_scores(f, fi["kind"], fi.get("duration") or 0.0, log,
+                                                          bool(bl.get("amenity")))
                                   for f, fi in fillers]
+                        if bl.get("name_match") == "auto":
+                            scenes = [brollmatch.name_scene(fi.get("name") or f, sc) for (f, fi), sc in zip(fillers, scenes)]
                         if any(scenes):
                             for (f, _), sc in zip(fillers, scenes):
                                 if sc:
@@ -2239,15 +2320,23 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             log("Thẻ thông số: chưa đủ thông số nên bỏ qua")
     boards = []
     mgc = cfg.get("mograph") or {}
+    faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []
+    if tit.get("dodge_face") or mgc.get("dodge_face"):
+        import macdinh
+        faces = macdinh.main_faces(base, log)
+        if tit.get("dodge_face") and tit.get("enabled"):
+            macdinh.dodge_title(cfg, faces, covered, log)
     if mgc.get("enabled") or (cfg["emphasis"].get("enabled") and cfg["emphasis"].get("style") == "board"):
         import mograph
-        pts = mograph.find_points(new_words, highlights, S.get("facts") or {})
+        pts = mograph.find_points(new_words, highlights, S.get("facts") or {}, bool(mgc.get("must")))
         blocked = list(busy)
         if card_geom(cfg):   # B-roll dạng thẻ nằm cùng chỗ với thẻ motion: không chồng lên nhau
             blocked += [(t0, t0 + L) for _, _, t0, L, _ in overlays]
         emp_on = cfg["emphasis"].get("enabled") and cfg["emphasis"].get("style") == "board"
         pts = [p for p in pts if p["kind"].startswith("mg_") or emp_on]
         boards = mograph.schedule(pts, title_end, form_t, new_dur, mgc, cfg["emphasis"], blocked)
+        if mgc.get("dodge_face"):
+            macdinh.dodge_cards(boards, cfg, faces, covered, log)
         import motion
         dong = motion.the_dong(boards, highlights, S.get("facts") or {}, cfg, tmp, fdirs, log)
         for j, it in enumerate(boards):
@@ -2257,7 +2346,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                 cards.append((it["t0"], it["t1"], "", "mg", dong[j]))
                 continue
             png = os.path.join(tmp, f"mg{j}.png")
-            if mograph.draw_card(it, highlights, S.get("facts") or {}, cfg, png, fdirs):
+            if mograph.draw_card(it, highlights, S.get("facts") or {},
+                                 dict(cfg, mograph=dict(mgc, y=it.get("y", mgc.get("y", 190)))), png, fdirs):
                 cards.append((it["t0"], it["t1"], png, "mg", None))
         log("Thẻ motion / chữ nhấn: " + (", ".join(
             f"{it['kind'][3:] if it['kind'].startswith('mg_') else it['main']} {it['t0']:.1f}s" for it in boards)
@@ -2386,7 +2476,11 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if a.get("denoise", True):
         af.append("highpass=f=70,afftdn=nr=10:nf=-45")
     af.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=120")
-    if a.get("loudnorm", True):
+    if a.get("target_lufs") is not None:   # đo trước rồi chỉnh đúng 1 mức: giọng đều, không phập phồng
+        import macdinh
+        gain = macdinh.loudness_gain(voice_wav, af, float(a["target_lufs"]), log)
+        af.append(f"volume={gain:.2f}dB,alimiter=limit=0.8:attack=3:release=60:level=false")
+    elif a.get("loudnorm", True):
         af.append("loudnorm=I=-14:TP=-1.5:LRA=11")
     af.append(f"afade=t=out:st={max(0, new_dur - fade):.3f}:d={fade:.3f}")
     fg.append("[1:a]" + ",".join(af) + ",aresample=48000[voice]")
@@ -2419,7 +2513,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                 labels.append(f"[sx{k}]")
                 idx += 1
             fg.append("[amain]" + "".join(labels) +
-                      f"amix=inputs={len(labels) + 1}:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+                      f"amix=inputs={len(labels) + 1}:duration=first:normalize=0,alimiter=limit=" +
+                      ("0.83:level=false" if a.get("target_lufs") is not None else "0.95") + "[aout]")
             log("SFX: " + ", ".join(f"{os.path.splitext(os.path.basename(f))[0]}@{t:.1f}s" for t, f, _, _ in evs))
     # các font trong skill ZIP: copy chung vào 1 thư mục để libass thấy
     os.makedirs(allf, exist_ok=True)
@@ -2443,6 +2538,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     v = pi["video"] or {}
     log(f"Thành phẩm: {v.get('w')}x{v.get('h')}, {pi['duration']:.1f}s, "
         f"{os.path.getsize(out) / 1e6:.1f} MB")
+    if a.get("target_lufs") is not None:
+        macdinh.report(out, log)
     with open(os.path.join(workdir, "transcript.txt"), "w", encoding="utf-8") as f:
         f.write(" ".join(w["w"] for w in new_words))
     return out

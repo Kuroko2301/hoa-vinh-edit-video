@@ -209,5 +209,5 @@ def _the_dong(items, highlights, facts, cfg, mc, tmp, dirs, log):
     for k, f in enumerate(anh):   # đánh số lại cho ffmpeg đọc
         os.rename(os.path.join(ra, f), os.path.join(ra, f"the_{k:05d}.png"))
     log(f"Thẻ chữ động (HyperFrames): {len(the)} thẻ, {khung} khung hình")
-    return {i: {"mau": os.path.join(ra, "the_%05d.png"), "start": s, "n": n, "fps": fps, "y": int(mc.get("y", 190)) - le}
+    return {i: {"mau": os.path.join(ra, "the_%05d.png"), "start": s, "n": n, "fps": fps, "y": int(items[i].get("y", mc.get("y", 190))) - le}
             for i, (s, n) in vi_tri.items()}

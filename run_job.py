@@ -108,13 +108,16 @@ def skill_cfgs():
     return cfgs
 
 
-def download_local(url, dest, log):
+def download_local(url, dest, log, smart=False):
     """Dùng để chạy thử: DRIVE_URL = repo:test/<thư mục> lấy tệp ngay trong repo."""
     rel = os.path.normpath(url[len("repo:"):])
     if not rel.startswith("test/"):
         raise RuntimeError("Chỉ chạy thử được với thư mục test/")
     shutil.copytree(rel, dest, dirs_exist_ok=True)
     files = [os.path.join(r, n) for r, _, ns in os.walk(dest) for n in ns]
+    if smart:
+        import macdinh
+        return (files,) + macdinh.sort_files(dest, files, log)
     plan = pipeline.plan_eva_folder([os.path.relpath(f, dest) for f in files], log)
     if plan:
         return (files, os.path.join(dest, plan[0]), [os.path.join(dest, r) for r in plan[1]],

@@ -22,17 +22,22 @@ COMMON_FIXES = [
     (r"chợ thân hương", "chợ Tân Hương"), (r"bàn dao", "bàn giao"), (r"giao nhà|dao nhà", "giao nhà"), (r"nồi thấp|nội thấp|nồi thất", "nội thất"),
     (r"cút thép|cuốc thép|cóc thép", "cốt thép"), (r"bê tông cút", "bê tông cốt"),
     (r"(một|1) (rạch|trạch|chệt|tệt|trật)", r"\1 trệt"),
-    (r"(nhìn|nhĩnh|nhính|nhịnh) (\d+(?:[.,]\d+)? (?:đồng|tỷ|tỉ))", r"nhỉnh \2"),
+    (r"(nhìn|nhĩnh|nhính|nhịnh|nhịn|nhỉn) (\d+(?:[.,]\d+)? (?:đồng|tỷ|tỉ))", r"nhỉnh \2"),
     (r"chủ trào|chủ tràu", "chủ chào"), (r"mọi đồng tin|mọi thông tinh", "mọi thông tin"),
     (r"sát bách|sát vạch", "sát vách"), (r"ầm sen|hầm sen|đầm xen", "Đầm Sen"),
-    (r"(bất|phát|bắt) đồng sản|bất đông sản", "bất động sản"), (r"indochina", "Indochine"),
+    (r"(bất|phát|bắt|bến|bác|bức) đồng sản|bất đông sản", "bất động sản"), (r"indochina", "Indochine"),
     (r"công nhận đũ", "công nhận đủ"), (r"sổ hòng", "sổ hồng"), (r"hoàn côn\b", "hoàn công"),
     (r"thương lựng", "thương lượng"), (r"hẻm xe hới", "hẻm xe hơi"), (r"lửn\b", "lửng"),
-    (r"(chủ|đang|vẫn) (trào|tràu)", r"\1 chào"), (r"(một|1) (xịt|xẹc|sẹt|xiệt)", r"\1 xẹt"),
+    (r"(chủ|đang|vẫn) (trào|tràu)", r"\1 chào"), (r"(một|1) (xịt|xẹc|sẹt|xiệt|xuyệt|sẹc)", r"\1 xẹt"),
     (r"hàm sang|hàm sen|đàm sen", "Đầm Sen"), (r"vật đồng sản|vật động sản", "bất động sản"),
     (r"(một|1) (trà|chệt|trệt) (thai|hai|2) (lào|làu|lầu)", "1 trệt 2 lầu"),
     (r"(một|1) (trà|chệt|trệt) (một|1) (lào|làu|lầu)", "1 trệt 1 lầu"),
     (r"(\d{1,2}) (tồng|tổng|tộng) (\d{1,3})", r"\1 đồng \3"),
+    (r"mắc tiền (đưa|đường)|mặt tiền đưa", "mặt tiền đường"), (r"mắc tiền", "mặt tiền"), (r"bình thự|bệnh thự|biệt thử", "biệt thự"),
+    (r"(tiếng|tiến) metro", "tuyến metro"), (r"tục đường", "trục đường"), (r"trường trinh", "Trường Chinh"),
+    (r"(một|1) dệt", "1 trệt"), (r"(\d+) chiếc cánh", r"\1 chiếc tránh"), (r"bá (tầng|lầu)", r"3 \1"),
+    (r"chìm nghiệm", "chiêm nghiệm"), (r"(không|có) chủ điện", r"\1 trụ điện"), (r"(không|công) nhận đủ", "công nhận đủ"),
+    (r"nhanh lật", "nhanh lận"), (r"(\d+) đồng lật", r"\1 đồng lận"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
@@ -114,26 +119,43 @@ def fix_words(words, extra=None, log=None):
                     del words[i + j]
             n_fix += 1
             i += max(1, len(toks))
+    for a, b in zip(words, words[1:]):   # "ngay cua K300" -> "ngay khu K300"
+        if _core(a["w"]) in ("cua", "cu", "ku") and re.match(r"[A-Z]\d{2,4}\b", b["w"]):
+            a["w"] = "khu"
+            n_fix += 1
     if n_fix and log:
         log(f"Sửa {n_fix} chỗ Whisper nghe nhầm chữ (bàn giao, nội thất, trệt...)")
     return words
 
 
-def find_retakes(words, min_len=3, max_span=6.0):
+# chữ đơn lặp liền nhau là nói lắp ("là là", "có có"). KHÔNG kể từ láy thật ("xa xa", "từ từ", "luôn luôn", "ngày ngày")
+STUTTER = set("la co thi cua va o cai can minh em anh no voi cho nay de ma duoc trong ben tren duoi mot nha gia vi toi "
+              "hem duong dien ket so chu".split())
+
+
+def find_retakes(words, min_len=3, max_span=6.0, stutter=False):
     """Chỗ nói vấp rồi nói lại: cụm >= min_len chữ, ngay sau đó (cách <= 1 chữ) lặp lại y hệt.
     Trả về [(t0, t1)] là đoạn nói lần ĐẦU (bỏ đi, giữ lần nói lại cho trọn)."""
     toks = [_strip(_core(w["w"])) for w in words]
     cuts, i = [], 0
     while i < len(words):
         found = None
-        for L in range(6, min_len - 1, -1):
+        for L in range(6, (1 if stutter else min_len) - 1, -1):
             if i + 2 * L > len(words):
                 continue
             a = toks[i:i + L]
             if not all(a):
                 continue
-            for gap in (0, 1):
+            if L < min_len and (any(c.isdigit() for x in a for c in x) or (L == 1 and a[0] not in STUTTER)
+                                or (L == 2 and a[0] == a[1])):
+                continue
+            for gap in (0, 1) if L >= min_len else (0,):
                 b = toks[i + L + gap:i + 2 * L + gap]
+                if L < min_len and [_core(w["w"]) for w in words[i:i + L]] != \
+                        [_core(w["w"]) for w in words[i + L:i + 2 * L]]:
+                    continue   # "cửa của", "có cổ": khác dấu là 2 chữ khác nhau
+                if gap and re.search(r"[.!?…]$", words[i + L - 1]["w"]):
+                    continue   # "...nha quý anh chị. Nếu quý anh chị nào...": 2 câu khác nhau, không phải nói lại
                 if a == b and words[i + L + gap]["s"] - words[i]["s"] <= max_span:
                     found = (L, gap)
                     break
@@ -146,6 +168,22 @@ def find_retakes(words, min_len=3, max_span=6.0):
         else:
             i += 1
     return cuts
+
+
+def say_again(words):
+    """Câu chữa lời "(để) mình nói lại": thừa trong video, bỏ. Trả về như find_retakes."""
+    toks = [_core(w["w"]) for w in words]
+    out = []
+    for i in range(1, len(toks) - 1):
+        if toks[i:i + 2] != ["nói", "lại"] or toks[i - 1] not in ("mình", "em", "vinh", "tôi", "anh"):
+            continue
+        if i + 2 < len(toks) and toks[i + 2] in ("với", "cho", "chuyện"):   # "em nói lại với chủ nhà"
+            continue
+        a = i - 1
+        while a > 0 and toks[a - 1] in ("để", "cho"):
+            a -= 1
+        out.append((words[a]["s"], words[i + 1]["e"] + 0.04, a, i + 2))
+    return out
 
 
 def stretched(words, max_syl=0.62):
