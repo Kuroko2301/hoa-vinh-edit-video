@@ -1671,7 +1671,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1708,6 +1708,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         title_price = price
     pnn = tit.get("enabled") and tit.get("style") == "phat_nha_ngon"
     mgd = tit.get("enabled") and tit.get("style") in ("mgd_selfie", "mgd_toan_than")
+    hang = tit.get("enabled") and tit.get("style") == "chi_hang"
     htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
     if htn:
         # Kiểu "Hiếu Thích Nhà": tiêu đề + chữ nhấn 1–3 dòng theo lời nói (hieuthichnha.py)
@@ -1719,6 +1720,11 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         import moigioiduy
         title_end = moigioiduy.events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass_time,
                                       ass_escape, _text_w)
+    elif hang:
+        # Kiểu "Chị Hằng – Nhà Chính Chủ" (chihang.py)
+        import chihang
+        title_end = chihang.events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass_time,
+                                   ass_escape, _text_w)
     elif pnn:
         # Kiểu "Phát Nhà Ngon": tiêu đề, chữ nhấn cặp, ghim địa điểm, bảng tóm tắt, chữ form (phatnhangon.py)
         import phatnhangon
@@ -1757,7 +1763,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if pnn or htn or mgd:
+    if pnn or htn or mgd or hang:
         pass   # đã vẽ chung trong phatnhangon.events / hieuthichnha.events
     elif emp.get("enabled") and emp.get("style") == "board":
         import mograph
@@ -1789,7 +1795,10 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     # Phụ đề từng cụm, từ đang nói đổi màu (tắt từ lúc form cuối hiện)
     if form_t is not None and not sub.get("through_form"):
         words = [w for w in words if w["s"] < form_t - 0.05]
-    if cfg.get("watermark", {}).get("enabled"):
+    if cfg.get("watermark", {}).get("enabled") and cfg["watermark"].get("style") == "chi_hang":
+        import chihang
+        chihang.watermark(ev, cfg, W, duration, ass_color, ass_time, ass_escape)
+    elif cfg.get("watermark", {}).get("enabled"):
         import tukhoa
         tukhoa.watermark_events(ev, cfg, W, duration, ass_color, ass_time, ass_escape)
     if htn:
@@ -1799,6 +1808,10 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
         import tukhoa
         tukhoa.sub_events(ev, words, cfg, W, title_end, form_t, busy, fact_names(cfg.get("_facts") or {}),
                           ass_color, ass_time, ass_escape, apply_replace, _text_w)
+    elif sub.get("enabled") and words and sub.get("style") == "o_do":
+        # Phụ đề 1–2 dòng, ô đỏ chạy theo từ đang nói (chihang.py)
+        import chihang
+        chihang.sub_events(ev, words, cfg, W, busy, ass_color, ass_time, ass_escape, apply_replace, _text_w)
     elif sub.get("enabled") and words:
         n = max(1, int(sub.get("words_per_line", 4)))
         groups, cur = [], []
@@ -2284,6 +2297,10 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         if form_t is not None:
             face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
             ok = moigioiduy.make_form(S, cfg, highlights, form_png, face_y, tmp, log)
+    elif form_t is not None and cfg["form"].get("style") == "chi_hang":
+        import chihang
+        face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
+        ok = chihang.make_form(S, cfg, highlights, form_png, face_y, log)
     elif form_t is not None and cfg["form"].get("style") == "phat_nha_ngon" and frame and os.path.exists(frame):
         import phatnhangon
         face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
@@ -2349,6 +2366,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if mgd:
         cards += moigioiduy.plan(S, cfg, highlights, base, form_t, tmp, log)
         overlays = moigioiduy.bo_canh_bi_the_che(overlays, cards, S, log)
+    if tit.get("enabled") and tit.get("style") == "chi_hang":
+        import chihang
+        chihang.plan(S, cfg, highlights, base, form_t, log)
     boards = []
     mgc = cfg.get("mograph") or {}
     faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []

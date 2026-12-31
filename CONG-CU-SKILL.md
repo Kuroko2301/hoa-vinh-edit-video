@@ -40,6 +40,12 @@ Kiểu **`mgd_selfie`** và **`mgd_toan_than`** (đặt ở `title.style`, file 
   bản đồ OpenStreetMap thật màu nâu cam (`map.style`: `mgd`), thẻ giá xanh trượt từ trái. Không có form cuối.
 - Ảnh nhà trên form / bìa: cảnh trám giống mặt tiền nhất, không có thì lấy khung thấy rõ căn nhà trong video chính. `sfx` thêm: `boom` (số khổng lồ), `card`, `pop`.
 
+Kiểu **`chi_hang`** (đặt ở `title.style`, `emphasis.style`, `form.style`, `watermark.style`, file `chihang.py`):
+- Tiêu đề: TÊN ĐƯỜNG vàng kem viền xanh đậm / quận · loại nhà chữ viết tay / câu hook trên thanh vàng chanh (AI viết, `hook` để ghi sẵn) /
+  diện tích, ngang x dài + giá đỏ `8.xT` (`exact_price`: true thì hiện đúng giá). Chữ nhấn 2 dòng xếp lệch bậc, địa điểm có ghim đỏ, bảng kem cuối video.
+- `subtitles.style`: `o_do`: phụ đề 1–2 dòng in hoa nghiêng, ô đỏ (`highlight`) chạy theo từ đang nói; tự đổi độ cao nếu đè mặt; "8 tỷ 9" viết gọn "8T9".
+- `watermark`: `text`, `x`, `y`, `size`, `opacity`: tên thương hiệu mờ suốt video.
+
 Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), skill khác muốn dùng thì ghi thêm:
 
 | Mục trong skill.json | Tác dụng |
@@ -61,3 +67,4 @@ Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-revi
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.
 Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-thich-nha.zip`.
 Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân). Chữ thương hiệu: Selfie "MÔI GIỚI DI", Toàn thân "MÔI GIỚI DUY". Hai skill viết giá bằng "Đồng", không dùng "Tỷ".
+Skill Chị Hằng – Nhà Chính Chủ (theo 8 video mẫu 31/12): `skills/chi-hang-nha-chinh-chu.zip`. Giá viết "T" thay "Tỷ", không hiện mã số căn, không sửa giọng (`voice_fix` tắt).
