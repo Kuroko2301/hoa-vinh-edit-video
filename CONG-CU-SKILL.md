@@ -57,8 +57,8 @@ Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), ski
 Skill đủ công đoạn (mẫu mặc định của Di): `skills/mau-mac-dinh.zip`.
 Từ 31/12/2026 đây là skill có sẵn duy nhất trên web (người mới vào chỉ thấy skill này). Muốn đổi mẫu: thay đúng tệp zip này.
 Skill mẫu đầy đủ nhất: `skills/eva-chuan-claude-edit.zip` (EVA chuẩn – giống Claude edit).
+Skill Môi Giới Di – Selfie dùng kiểu chữ 3 tầng (`title.look: "3_tang"`, mã `chu3tang.py`, theo 6 video mẫu 31/12): dòng dẫn nhỏ, từ khoá to chuyển sắc, dòng viết tay. `subtitles.soft`: phụ đề một màu, hiện và tan nhẹ. `brand.cta`: câu trong nút đỏ lúc mời liên hệ. Bỏ `title.look` thì về kiểu cũ.
 Skill chữ từ khoá đỏ (theo 3 video mẫu 18/12): `skills/tu-khoa-do-review-nhanh.zip`.
 Skill Phát Nhà Ngon (theo 7 video mẫu 29/12): `skills/phat-nha-ngon-xanh.zip`.
 Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-thich-nha.zip`.
 Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân). Chữ thương hiệu: Selfie "MÔI GIỚI DI", Toàn thân "MÔI GIỚI DUY". Hai skill viết giá bằng "Đồng", không dùng "Tỷ".
-Selfie dùng kiểu chữ 3 tầng (`title.look: "3_tang"`, mã `chu3tang.py`, theo 6 video mẫu 31/12): dòng dẫn nhỏ, từ khoá to chuyển sắc, dòng viết tay. `subtitles.soft`: phụ đề một màu, hiện và tan nhẹ. `brand.cta`: câu trong nút đỏ lúc mời liên hệ. Bỏ `title.look` thì về kiểu cũ.
