@@ -84,7 +84,7 @@ sửa trước khi làm phụ đề, tiêu đề, ảnh bìa và form. Chỉ s�
 ## Âm lượng giọng
 Skill có `audio.target_lufs` (-14 = chuẩn TikTok): câu nói nhỏ được kéo lên, câu to kéo xuống cho đều rồi mới chỉnh cả video về đúng mức.
 Tắt phần kéo đều: `"audio": {"level": false}`.
-- `"denoise": "ai"`: lọc ồn môi trường bằng DeepFilterNet (tải 1 lần, lỗi thì tự về cách lọc nhẹ). `"clear": true`: giọng rõ hơn (bớt ù, sáng phụ âm).
+- `"denoise": "ai"`: lọc ồn môi trường bằng DeepFilterNet (tải 1 lần, lỗi thì tự về cách lọc nhẹ; `denoise_db` là mức giảm ồn, mặc định 14). `"clear": true`: giọng rõ hơn (bớt ù, sáng phụ âm).
 
 ## Cắt sát hơn (chỉ bật khi skill khai báo)
 - `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.

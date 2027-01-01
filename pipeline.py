@@ -2312,11 +2312,14 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     new_words, new_dur, base, voice_wav, overlays = (S["new_words"], S["new_dur"], S["base"],
                                                      S["voice_wav"], S["overlays"])
+    cleaned = False
     if cfg["audio"].get("target_lufs") is not None and cfg["audio"].get("level", True):
         try:   # câu nói nhỏ kéo lên, câu to kéo xuống, rồi mới chỉnh cả video về đúng độ to TikTok
             import macdinh
             if cfg["audio"].get("denoise") == "ai":
-                voice_wav = macdinh.clean_voice(voice_wav, os.path.join(tmp, "voice_clean.wav"), log)
+                got = macdinh.clean_voice(voice_wav, os.path.join(tmp, "voice_clean.wav"), log,
+                                          float(cfg["audio"].get("denoise_db", 14)))
+                cleaned, voice_wav = got != voice_wav, got
             voice_wav = macdinh.level_voice(voice_wav, os.path.join(tmp, "voice_level.wav"), log)
         except Exception as e:  # noqa: BLE001
             log(f"Âm lượng giọng: không chỉnh đều được, giữ giọng gốc ({e})")
@@ -2614,7 +2617,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     a = cfg["audio"]
     af = []
     if a.get("denoise", True):
-        af.append("highpass=f=70,afftdn=nr=10:nf=-45")
+        af.append("highpass=f=70" if cleaned else "highpass=f=70,afftdn=nr=10:nf=-45")   # lọc 2 lần là méo giọng
     if a.get("clear"):
         import macdinh
         af.append(macdinh.CLEAR)

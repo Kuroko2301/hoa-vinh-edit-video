@@ -265,8 +265,34 @@ def _deep_filter():
     return p
 
 
-def clean_voice(src, dst, log, limit=30):
-    """Lọc ồn môi trường (xe, gió, quạt) bằng AI, giữ giọng. `limit`: giảm ồn tối đa bao nhiêu dB, để lại chút nền cho tự nhiên.
+def _tron_nghi(nhe, manh):
+    """Lúc đang nói dùng bản lọc nhẹ (còn đủ chữ), chỗ nghỉ dùng bản lọc mạnh (êm). Ghi đè lên tệp `nhe`."""
+    import wave
+
+    import numpy as np
+
+    def doc(p):
+        with wave.open(p) as w:
+            return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32), w.getparams()
+    (a, pr), (b, _) = doc(nhe), doc(manh)
+    n = min(len(a), len(b))
+    hop = pr.framerate // 100
+    k = n // hop
+    if k < 50:
+        return
+    db = 10 * np.log10((b[:k * hop].reshape(k, hop) ** 2).mean(1) + 1e-3)
+    noi = (db > np.percentile(db, 95) - 30).astype(np.float32)
+    noi = np.array([noi[max(0, i - 15):i + 9].max() for i in range(k)])      # mở sớm 80 ms, giữ thêm 150 ms cho đuôi chữ
+    w_ = np.interp(np.arange(n) / hop, np.arange(k) + 0.5, np.convolve(noi, np.ones(7) / 7, "same")).astype(np.float32)
+    out = a[:n] * w_ + b[:n] * (1 - w_)
+    with wave.open(nhe, "wb") as f:
+        f.setparams(pr)
+        f.writeframes(np.clip(out, -32768, 32767).astype(np.int16).tobytes())
+
+
+def clean_voice(src, dst, log, limit=14):
+    """Lọc ồn môi trường (xe, gió, quạt) bằng AI, giữ giọng. `limit`: giảm ồn tối đa bao nhiêu dB, để lại chút nền cho tự nhiên
+    (thử 01/01/2027: 30 dB làm mất chữ ở clip thu nhỏ, 14 dB vẫn nghe ra đủ chữ như bản gốc).
     Lỗi thì trả tệp gốc, bước sau vẫn lọc nhẹ như cũ."""
     import shutil
     import tempfile
@@ -279,9 +305,11 @@ def clean_voice(src, dst, log, limit=30):
             pk = float(re.findall(r"max_volume: (-?[\d.]+)", r.stderr)[-1])
             b = os.path.join(d, "to.wav")
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", a, "-af", f"volume={-3 - pk:.1f}dB", "-c:a", "pcm_s16le", b], check=True)
-            subprocess.run([_deep_filter(), "-D", "-a", str(int(limit)), "-o", os.path.join(d, "o"), b], check=True,
-                           capture_output=True, timeout=300)
+            for k, lim in (("o", limit), ("im", limit + 16)):
+                subprocess.run([_deep_filter(), "-D", "-a", str(int(lim)), "-o", os.path.join(d, k), b], check=True,
+                               capture_output=True, timeout=300)
             o = os.path.join(d, "o", "to.wav")
+            _tron_nghi(o, os.path.join(d, "im", "to.wav"))
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", o, "-ac", "2", "-c:a", "pcm_s16le", o + ".2.wav"], check=True)
             shutil.move(o + ".2.wav", dst)
         log("Lọc ồn môi trường bằng AI (DeepFilterNet)")
