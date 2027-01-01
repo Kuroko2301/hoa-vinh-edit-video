@@ -180,6 +180,10 @@ def find_fixes(words, F, vcfg):
         t = _truth(sp["kind"], F)
         if t is None:
             continue
+        # "1 trệt 2 lầu" đúng kết cấu trong tin, còn tin ghi 4 tầng vì tính cả sân thượng: nói đúng, không đọc đè "4 tầng"
+        if sp["kind"] == "floors" and "trệt" in sp["said"].lower() and F.get("structure") and \
+                sum(int(x) for x in re.findall(r"\d", F["structure"])) in sp["vals"]:
+            continue
         # tin đăng ghi "dài gần 20m": số gần đúng, người nói có thể nói 19.x — không sửa
         if sp["kind"] == "length" and F.get("dims_approx"):
             continue

@@ -76,3 +76,7 @@ Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-th
 Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân). Chữ thương hiệu: Selfie "MÔI GIỚI DI", Toàn thân "MÔI GIỚI DUY". Hai skill viết giá bằng "Đồng", không dùng "Tỷ".
 Skill Chị Hằng – Nhà Chính Chủ (theo 8 video mẫu 31/12): `skills/chi-hang-nha-chinh-chu.zip`. Giá viết "T" thay "Tỷ", không hiện mã số căn, không sửa giọng (`voice_fix` tắt).
 Skill Anh Cường – Thẻ xanh vàng (theo 8 video mẫu 31/12, bám kiểu của 5 video tháng 12): `skills/anh-cuong-the-xanh-vang.zip`. Không form cuối, không logo, không sửa giọng (`voice_fix` tắt).
+
+## Chính tả tên đường (tự chạy cho mọi skill)
+`duong.py` đối chiếu tên đường AI nghe được và tên đọc từ ảnh tin đăng với `assets/duong_hcm.json` (đường TP.HCM theo quận),
+sửa trước khi làm phụ đề, tiêu đề, ảnh bìa và form. Chỉ sửa khi chắc; tên lạ giữ nguyên và ghi cảnh báo trong nhật ký.

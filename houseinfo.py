@@ -365,8 +365,28 @@ def _dims(low):
     return None
 
 
-CODE_RE = (r"(?:\)|(?m:^)[ \t]*\d+(?:\.\d+)*[A-Z]?\d*)[ \t]*([^\d\n()]{3,40}?)\s+" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
+CODE_RE = (r"(?:\)|(?m:^)[ \t]*\d+(?:\.\d+)*[A-Z]?\d*)[ \t]*([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
            + r"\s+" + NUM + r"\s*(?:tỷ|tỉ|ty)\b[\s,]*((?:[^\W\d_]+\s+){1,6})")
+
+
+# cùng dòng đó khi các con số bị máy đọc dính nhau ("50 4 5 10 6.5 tỷ" thành "50 45 10 6.5 tỷ"): vẫn lấy được đường, phường
+HEAD_RE = (r"(?m)^[ \t]*\d+(?:[./]\d+)*[A-Z]?\d*[ \t]+([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?(\d[\d.,/ ]{4,40}?)\s*(?:tỷ|tỉ|ty)\b"
+           r"[\s,]*((?:[^\W\d_]+\s+){1,6})")
+
+
+def _heads(text, dims=None):
+    """Dòng mã tin có số bị dính: [{street, tail, floors?}]. Số tầng tách từ "45" = 4 tầng, ngang 5 khi khớp ngang x dài."""
+    out = []
+    for m in re.finditer(HEAD_RE, text):
+        h = {"street": m.group(1).strip(" -–,"), "tail": m.group(3).strip()}
+        t = m.group(2).split()
+        if dims and len(t) >= 3 and re.fullmatch(r"\d{2,3}(?:\.\d+)?", t[1]):
+            for k in (1, 2):
+                if t[1][k:] and t[1][k] != "." and abs(_f(t[1][k:]) - dims[0]) < 0.05 and 1 <= int(t[1][:k]) <= 15:
+                    h["floors"] = int(t[1][:k])
+                    break
+        out.append(h)
+    return out
 
 
 def _code_lines(text):
@@ -474,36 +494,40 @@ def parse_facts(text, log=None):
     if m:
         F["rooms"] = int(m.group(1))
     codes = _code_lines(text)
+    heads = codes or _heads(text, F.get("dims"))
     st = _street(text)
-    if codes:
+    if heads:
         # dòng mã tin luôn ghi đúng đường của căn nhà; "đường / phố X" trong mô tả có thể là đường gần đó.
         # Hai tên na ná nhau là máy đọc lệch vài chữ: giữ tên trong mô tả như trước
         import difflib
-        ck, sk = strip_accents(codes[0]["street"]).lower().strip(), strip_accents(st or "").lower()
+        ck, sk = strip_accents(heads[0]["street"]).lower().strip(), strip_accents(st or "").lower()
         if st and re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", ck) and ck not in sk and sk not in ck and \
                 difflib.SequenceMatcher(None, ck, sk).ratio() < 0.7:
             st = None
-    if not st and codes:
+    if not st and heads:
         # tên đường trong dòng mã tin, thêm cả "Ra Mặt Tiền Luỹ Bán Bích -" ở dòng tiêu đề (thường đủ dấu hơn)
-        key = strip_accents(codes[0]["street"]).lower()
-        alts = [c["street"] for c in codes]
+        key = strip_accents(heads[0]["street"]).lower()
+        alts = [c["street"] for c in heads]
         for m in re.finditer(r"(?i)mặt tiền[ \t]+((?:[^\W\d_]+[ \t]?){1,4})", text):
             cand = " ".join(m.group(1).split()[:len(key.split())])
             if strip_accents(cand).lower() == key:
                 alts.append(cand)
-        st = _best_spelling([a for a in alts if strip_accents(a).lower() == key]) or codes[0]["street"]
+        st = _best_spelling([a for a in alts if strip_accents(a).lower() == key]) or heads[0]["street"]
         st = " ".join(w[:1].upper() + w[1:] for w in st.split())
     if st:
         F["street"] = _respell(st, text)
     di = _district(text)
     if di:
         F["district"] = di
+    if F.get("street"):
+        import duong
+        F["street"] = duong.spell(F["street"], di)   # đủ dấu theo tên đường thật: "Tan Hoa Dong" -> "Tân Hòa Đông"
     wd = None
-    if codes and di:
+    if heads and di:
         # phường = chữ giữa "tỷ" và tên quận trong dòng mã tin
         kd = strip_accents(di).lower()
         cands = []
-        for c in codes:
+        for c in heads:
             ws = c["tail"].split()[:6]
             for n in range(len(ws), 0, -1):
                 if strip_accents(" ".join(ws[n - len(di.split()):n])).lower() == kd and n > len(di.split()):
@@ -537,6 +561,13 @@ def parse_facts(text, log=None):
             else:
                 F["floors"] = max(have, c["floors"])
         F.setdefault("price", c["price"])
+    elif F.get("floors"):
+        # tin ghi "4 TẦNG" (OCR mất dấu: "4 TANG"), đếm "1 trệt 2 lầu" mới 3 vì chưa tính sân thượng: theo số chủ nhà ghi
+        up = F["floors"] + 1
+        said = any(h.get("floors") == up for h in heads) or \
+            re.search(rf"\b{up}\s*tang\b(?!\s*(?:lau|lung|ham))", strip_accents(low))
+        if said and F.get("structure") and re.search(r"san thuong|\btum\b", strip_accents(low)):
+            F["floors"] = up
     m = re.search(r"nở hậu\s*" + NUM, low)
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
     if F.get("dims") and back and back > F["dims"][0] and back <= 2 * F["dims"][0]:

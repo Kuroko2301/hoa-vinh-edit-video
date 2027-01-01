@@ -2027,7 +2027,9 @@ def stage_transcribe(workdir, log):
             break
         log(f"AI nghe sót khoảng {miss:.0f} giây lời nói" + (", nghe lại với gợi ý khác" if k < 2 else ""))
     words = speechfix.fix_words(words, cfg["whisper"].get("fix_words"), log)
-    S["words"] = speechfix.fix_price(fix_names(words, facts, log), facts, log)
+    import duong
+    words = duong.fix_speech(fix_names(words, facts, log), facts, log, S.get("listing"))
+    S["words"] = speechfix.fix_price(words, facts, log)
     _save(workdir, S)
 
 
