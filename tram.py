@@ -468,7 +468,7 @@ def the_lo_dat(v, it, L, s, c):
     if sau:
         M.append(Manh(chu(f"NỞ HẬU {mgd._dot(s['back'])}M"), CX, yc - cao / 2 - 52, it["t_dai"] + 0.35, L))
     if s["area"]:
-        M.append(Manh(v.chu(f"{mgd._dot(s['area'])}M²", 80, m["dark"], min(rong, tren) - 20 + 50), CX, yc, it["t_dt"], L))
+        M.append(Manh(v.chu(f"{mgd._dot(s['area'])}M²", 80, m["dark"], min(rong, tren) - 20), CX, yc, it["t_dt"], L))
     return M, (0, 1920)
 
 
@@ -778,7 +778,9 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     ft = dinh(0, tend)
     dat = cho_dat(340, day, ft, 0.5)
     if not dat:                         # mặt quá gần máy: chỉ giữ nhãn và dòng thông số
-        M, dau = [], dau[:1] + [Manh(m.img, CX, 498, m.t0, m.t1) for m in dau[1:]]
+        M, dau = [], dau[:1]
+        if hai:
+            dau.append(Manh(v.chu(hai, 74, v.m["main"], 520, v.m["dark"], 5, 9), CX, 498, 0.15, tend))
         dat = cho_dat(340, 560, ft, 0.5) or (0.7, 150)
     cards.append((0.0, tend, "", "tram", quay(dau + M, tend, dat[0], 340, dat[1], (300, day + 60), tmp, "tr_tieu_de")))
     pops += [m.t0 for m in M if m.anim == "pop"]
