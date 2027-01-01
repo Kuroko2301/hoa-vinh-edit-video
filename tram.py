@@ -778,7 +778,7 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     ft = dinh(0, tend)
     dat = cho_dat(340, day, ft, 0.5)
     if not dat:                         # mặt quá gần máy: chỉ giữ nhãn và dòng thông số
-        M, dau = [], dau[:1]
+        M, dau = [], dau[:1] if nhan else []
         if hai:
             dau.append(Manh(v.chu(hai, 74, v.m["main"], 520, v.m["dark"], 5, 9), CX, 498, 0.15, tend))
         dat = cho_dat(340, 560, ft, 0.5) or (0.7, 150)
