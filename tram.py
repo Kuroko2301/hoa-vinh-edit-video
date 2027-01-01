@@ -750,7 +750,7 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     """Xếp lịch + vẽ chuỗi khung. Trả về các lớp cho ffmpeg (loại "tram", dạng chuỗi khung như thẻ motion)."""
     import macdinh
     words, dur = S["new_words"], S["new_dur"]
-    if not words:
+    if not words and not highlights:
         return []
     s = pnn.specs(highlights, words)
     c = boi_canh(words, s)
