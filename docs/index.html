@@ -184,6 +184,8 @@
   .err{color:var(--err);font-size:14.5px;margin-top:10px;white-space:pre-wrap}
   .hist{margin-top:14px;font-size:14px;color:var(--muted)}
   .hist a{color:var(--pink)}
+  .hist .ds-cu{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .hist .ds-cu button{background:#2C211D;color:var(--text);border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;font-size:15px;font-weight:600;cursor:pointer}
   .foot{text-align:center;color:var(--muted);font-size:13px;line-height:1.6;margin-top:6px}
   .pw{margin-top:12px}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2e2326;border:1px solid var(--line);
@@ -1111,10 +1113,20 @@ document.addEventListener('DOMContentLoaded', ()=>{
 // 19/12/2026: điện thoại (nhất là iPhone) bấm Tải video → tải về máy rồi mở bảng chia sẻ (có "Lưu video").
 // iPhone chỉ cho mở bảng chia sẻ ngay sau khi bấm: tải lâu quá thì nút đổi thành "Lưu vào máy", bấm lần nữa.
 function ganLuuVideo(a, url, jobId){
-  if(!a || !navigator.share || !navigator.canShare) return;
-  try{ if(!navigator.canShare({files:[new File([''], 'x.mp4', {type:'video/mp4'})]})) return; }catch(_){ return; }
+  if(!a) return;
+  // 01/01/2027: iPhone lưu qua bảng chia sẻ; Android + máy tính tải thẳng tệp về máy (bảng chia sẻ ở đó không có "Lưu video").
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if(ios){
+    if(!navigator.share || !navigator.canShare) return;
+    try{ if(!navigator.canShare({files:[new File([''], 'x.mp4', {type:'video/mp4'})]})) return; }catch(_){ return; }
+  }else if(/; wv\)|Zalo|FBAN|FBAV/i.test(ua)) return; // trình duyệt trong Zalo/Facebook không tải tệp kiểu này được → mở link như cũ
   let tep = null, dangTai = false, moThuong = false;
   const chiaSe = async ()=>{
+    if(!ios){
+      const u = URL.createObjectURL(tep), l = document.createElement('a'); l.href = u; l.download = tep.name;
+      document.body.appendChild(l); l.click(); l.remove(); setTimeout(()=>URL.revokeObjectURL(u), 60000);
+      a.textContent = '✅ Lưu lại lần nữa'; toast('Đã lưu video vào mục Tải xuống'); return;
+    }
     try{ await navigator.share({files:[tep]}); a.textContent = '✅ Lưu lại lần nữa'; }
     catch(e){ if(e && e.name === 'AbortError') return; a.textContent = '📲 Lưu vào máy'; toast('Bấm “Lưu vào máy” để mở bảng chia sẻ nha'); }
   };
@@ -1136,19 +1148,19 @@ function ganLuuVideo(a, url, jobId){
       await chiaSe();
     }catch(e){
       // không tải được (vd: video cũ trên GitHub) → mở link như trước
-      moThuong = true; a.textContent = goc; toast('Bấm “Tải video” lần nữa để mở video, rồi Chia sẻ → Lưu video nha');
+      moThuong = true; a.textContent = goc; toast('Bấm “Lưu video” lần nữa để mở video, rồi Chia sẻ → Lưu video nha');
     }finally{ dangTai = false; }
   });
 }
-function showResult(job, url){
+function showResult(job, url, cu){ // cu = mở lại từ "Video gần đây"
   if(!url){ $('#result').innerHTML = '<p class="empty">Không tìm thấy video (có thể đã quá 3 ngày và bị xoá).</p>'; return; }
   // xem bằng bản nhẹ "-xem.mp4" (mở nhanh trên điện thoại); video cũ chưa có bản nhẹ thì tự mở bản gốc
   const prev = job.xem_url || (/[?&]X-Amz-/.test(url) ? url : url.replace(/\.mp4(\?.*)?$/i, '-xem.mp4$1')); // 19/12: video trên R2 có link xem nhanh riêng
-  $('#result').innerHTML = `<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
-    <div class="row"><a class="btn p" id="taiVid" href="${esc(url)}" download${NEWTAB}>⬇ Tải video</a>
-    <button class="btn s" id="again">Edit video khác</button></div>
-    <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Tải video</b> để lấy bản gốc nét 1080p.<br>
-    iPhone: bấm <b>Tải video</b> chờ tải xong sẽ hiện bảng chia sẻ, chọn <b>Lưu video</b> là vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
+  $('#result').innerHTML = `${cu ? `<p class="hint" style="margin:0 0 10px">🎬 Video edit lúc <b>${esc(gioVid(job))}</b></p>` : ''}<video src="${esc(prev)}#t=0.1" controls playsinline preload="metadata"></video>
+    <div class="row"><a class="btn p" id="taiVid" href="${esc(url)}" download${NEWTAB}>💾 Lưu video</a>
+    <button class="btn s" id="again">${cu ? '✕ Đóng' : 'Edit video khác'}</button></div>
+    <p class="hint">Khung trên là bản xem nhanh. Bấm <b>Lưu video</b> để lấy bản gốc nét 1080p.<br>
+    iPhone: bấm <b>Lưu video</b>, chờ tải xong sẽ hiện bảng chia sẻ, chọn <b>Lưu video</b> là vào Ảnh. Android: video nằm trong mục Tải xuống.</p>
     <div class="mxh" id="mxh"><p class="hen">Đang tải các kênh mạng xã hội của bạn…</p></div>`;
   veMxh({...job, video_url: url, xem_src: prev});
   ganLuuVideo($('#taiVid'), url, job.id);
@@ -1156,16 +1168,31 @@ function showResult(job, url){
   const toFull = ()=>{ if(!full){ full = true; vid.src = url+'#t=0.1'; } };
   vid.addEventListener('error', toFull);
   if(vid.error) toFull();
-  $('#again').onclick = ()=>{ LS.set('job',null); LS.set('job_status',''); $('#link').value=''; LS.set('link',''); validate();
+  $('#again').onclick = cu ? ()=>{ // đóng video cũ, không đụng tới video đang edit
+    $('#result').innerHTML='<p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p>'; renderHist();
+    if(LS.get('job',null) && LS.get('job_status','')==='done') poll(); } : ()=>{ LS.set('job',null); LS.set('job_status',''); $('#link').value=''; LS.set('link',''); validate();
     $('#status').innerHTML='<p class="empty">Chưa có video nào. Dán link Drive, chọn skill rồi bấm <b>Edit Video Tự Động</b>.</p>';
     $('#result').innerHTML='<p class="empty">Video hoàn tất sẽ hiện ở đây để xem và tải xuống.</p>'; renderHist(); window.scrollTo({top:0,behavior:'smooth'}); };
   renderHist(job.id);
 }
+const gioVid = x => new Date(x.created_at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'});
 async function renderHist(cur){
   try{
-    const r = await api('my_jobs');
+    const r = await api('my_jobs'), luc = Date.now();
     const h = (r.jobs||[]).filter(x=>x.id!==cur && x.status==='done' && x.video_url && Date.now()-Date.parse(x.created_at) < KEEP_DAYS*86400e3);
-    $('#hist').innerHTML = h.length ? 'Video gần đây của bạn: ' + h.map(x=>`<a href="${esc(x.video_url)}"${NEWTAB}>${new Date(x.created_at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}</a>`).join(' · ') : '';
+    const box = $('#hist');
+    box.innerHTML = h.length ? 'Video gần đây của bạn (bấm vào để xem và lưu):<div class="ds-cu">' + h.map(x=>`<button type="button" data-vid="${esc(x.id)}">▶ ${esc(gioVid(x))}</button>`).join('') + '</div>' : '';
+    // 01/01/2027 Di: bấm vào video cũ → mở ngay tại đây, có nút 💾 Lưu video
+    box.querySelectorAll('[data-vid]').forEach(b=> b.onclick = async ()=>{
+      let x = h.find(y=>y.id===b.dataset.vid);
+      if(Date.now() - luc > 5*3600e3){ // link xem chỉ sống 6 giờ → mở app lâu quá thì xin link mới
+        b.disabled = true;
+        try{ x = ((await api('my_jobs')).jobs||[]).find(y=>y.id===x.id) || x; }catch(e){ b.disabled = false; toast(e.message); return; }
+        b.disabled = false;
+      }
+      showResult(x, x.video_url, true);
+      $('#result').closest('.card').scrollIntoView({behavior:'smooth', block:'start'});
+    });
   }catch(e){}
 }
 
