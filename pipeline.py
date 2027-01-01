@@ -1671,7 +1671,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang", "cuong"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1710,7 +1710,12 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     mgd = tit.get("enabled") and tit.get("style") in ("mgd_selfie", "mgd_toan_than")
     hang = tit.get("enabled") and tit.get("style") == "chi_hang"
     htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
-    if htn:
+    the_cuong = tit.get("enabled") and tit.get("style") == "cuong"
+    if the_cuong:
+        # Kiểu "Anh Cường": tiêu đề và chữ nhấn là thẻ hình đã vẽ sẵn (cuong.py)
+        title_end = (cfg.get("_cg") or {}).get("title_end", 0.0)
+        info["sfx"] = {"ding": (cfg.get("_cg") or {}).get("ding", [])}
+    elif htn:
         # Kiểu "Hiếu Thích Nhà": tiêu đề + chữ nhấn 1–3 dòng theo lời nói (hieuthichnha.py)
         import hieuthichnha
         title_end = hieuthichnha.events(ev, words, highlights, cfg, duration, form_t, info,
@@ -1763,8 +1768,8 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if pnn or htn or mgd or hang:
-        pass   # đã vẽ chung trong phatnhangon.events / hieuthichnha.events
+    if pnn or htn or mgd or hang or the_cuong:
+        pass   # đã vẽ chung trong events của từng kiểu
     elif emp.get("enabled") and emp.get("style") == "board":
         import mograph
         mograph.ass_events(ev, boards or [], cfg, W, rep, info, ass_color, ass_time, ass_escape, apply_replace,
@@ -2375,6 +2380,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if tit.get("enabled") and tit.get("style") == "chi_hang":
         import chihang
         chihang.plan(S, cfg, highlights, base, form_t, log)
+    if tit.get("enabled") and tit.get("style") == "cuong":
+        import cuong
+        cards += cuong.plan(S, cfg, highlights, base, form_t, tmp, log)
     boards = []
     mgc = cfg.get("mograph") or {}
     faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []
@@ -2479,6 +2487,18 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             cur = f"cc{j}"
             idx += 1
             continue
+        if kind == "cg":   # thẻ anh Cường: từng lớp cắt sát hình, hiện dần + trượt nhẹ vào chỗ
+            ins += ["-loop", "1", "-framerate", str(FPS), "-t", f"{L:.3f}", "-i", png]
+            fin = extra["fin"]
+            vao = f"fade=t=in:st={t0:.3f}:d={fin}:alpha=1," if fin else ""
+            fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,{vao}"
+                      f"fade=t=out:st={t1 - 0.15:.3f}:d=0.15:alpha=1[cd{j}]")
+            con = f"pow(max(0,1-(t-{t0:.3f})/0.22),2)"
+            fg.append(f"[{cur}][cd{j}]overlay=x='{extra['x']}+({extra['dx']})*{con}':y='{extra['y']}+({extra['dy']})*{con}'"
+                      f":enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass[cc{j}]")
+            cur = f"cc{j}"
+            idx += 1
+            continue
         ins += ["-loop", "1", "-t", f"{L:.3f}", "-i", png]
         fade_in = 0.2 if kind == "spec" and extra else 0.3
         fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,"
@@ -2576,6 +2596,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                  "form": [form_t] if form_t is not None else []}
         times.update(info.get("sfx") or {})
         for t0, t1, png, kind, extra in cards:
+            if kind == "cg" and not extra["main"]:
+                continue   # lớp chữ của cùng một thẻ: không kêu thêm tiếng
             times.setdefault(kind, []).append(t0)
         evs = extras.sfx_events(sc, times, sdirs)
         if evs:
