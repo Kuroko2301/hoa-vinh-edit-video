@@ -48,6 +48,17 @@ def pick_review(cands, log):
     return best[0], [r[0] for r in takes]
 
 
+def snap(audio, t, lo=0.09, hi=0.09):
+    """Chỗ êm nhất quanh giây t (âm thanh 16 kHz) để cắt giữa hai chữ không bị cụt tiếng."""
+    import numpy as np
+    a, b = int(max(0, t - lo) * 16000), int((t + hi) * 16000)
+    x = audio[a:b]
+    if len(x) < 800:
+        return t
+    e = np.convolve(x ** 2, np.ones(400) / 400, "same")[200:-200:80]
+    return (a + 200 + int(e.argmin()) * 80) / 16000
+
+
 def quiet_gaps(audio, words, max_gap, keep=0.1):
     """Khoảng không có tiếng người đo thẳng trên âm thanh. Whisper hay kéo mốc chữ phủ qua chỗ ngập ngừng nên
     chỉ nhìn mốc chữ thì sót. Bỏ qua khoảng nào có chữ bắt đầu bên trong. Trả về [(từ, tới)] cần cắt."""
@@ -232,6 +243,87 @@ def groups(words, nmin=3, nmax=4):
 
 
 # ---------------------------------------------------------- âm lượng ----
+DF_URL = "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl"
+DF_SHA = "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da"
+
+
+def _deep_filter():
+    """Đường dẫn DeepFilterNet (giấy phép MIT / Apache 2.0), tải 1 lần vào ~/.cache/huggingface (thư mục được Actions giữ lại)."""
+    import hashlib
+    import urllib.request
+    p = os.environ.get("DEEP_FILTER") or os.path.expanduser("~/.cache/huggingface/deep-filter-0.5.6")
+    if not os.path.exists(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with urllib.request.urlopen(DF_URL, timeout=90) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != DF_SHA:
+            raise RuntimeError("tệp lọc ồn tải về không đúng")
+        with open(p + ".tmp", "wb") as f:
+            f.write(data)
+        os.chmod(p + ".tmp", 0o755)
+        os.replace(p + ".tmp", p)
+    return p
+
+
+def _tron_nghi(nhe, manh):
+    """Lúc đang nói dùng bản lọc nhẹ (còn đủ chữ), chỗ nghỉ dùng bản lọc mạnh (êm). Ghi đè lên tệp `nhe`."""
+    import wave
+
+    import numpy as np
+
+    def doc(p):
+        with wave.open(p) as w:
+            return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32), w.getparams()
+    (a, pr), (b, _) = doc(nhe), doc(manh)
+    n = min(len(a), len(b))
+    hop = pr.framerate // 100
+    k = n // hop
+    if k < 50:
+        return
+    db = 10 * np.log10((b[:k * hop].reshape(k, hop) ** 2).mean(1) + 1e-3)
+    noi = (db > np.percentile(db, 95) - 30).astype(np.float32)
+    noi = np.array([noi[max(0, i - 15):i + 9].max() for i in range(k)])      # mở sớm 80 ms, giữ thêm 150 ms cho đuôi chữ
+    w_ = np.interp(np.arange(n) / hop, np.arange(k) + 0.5, np.convolve(noi, np.ones(7) / 7, "same")).astype(np.float32)
+    out = a[:n] * w_ + b[:n] * (1 - w_)
+    with wave.open(nhe, "wb") as f:
+        f.setparams(pr)
+        f.writeframes(np.clip(out, -32768, 32767).astype(np.int16).tobytes())
+
+
+def clean_voice(src, dst, log, limit=14):
+    """Lọc ồn môi trường (xe, gió, quạt) bằng AI, giữ giọng. `limit`: giảm ồn tối đa bao nhiêu dB, để lại chút nền cho tự nhiên
+    (thử 01/01/2027: 30 dB làm mất chữ ở clip thu nhỏ, 14 dB vẫn nghe ra đủ chữ như bản gốc).
+    Lỗi thì trả tệp gốc, bước sau vẫn lọc nhẹ như cũ."""
+    import shutil
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            a = os.path.join(d, "in.wav")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", a], check=True)
+            # mic thu nhỏ quá thì AI lọc nhầm cả giọng: kéo đỉnh lên gần -3 dB trước
+            r = subprocess.run(["ffmpeg", "-nostats", "-i", a, "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+            pk = float(re.findall(r"max_volume: (-?[\d.]+)", r.stderr)[-1])
+            b = os.path.join(d, "to.wav")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", a, "-af", f"volume={-3 - pk:.1f}dB", "-c:a", "pcm_s16le", b], check=True)
+            for k, lim in (("o", limit), ("im", limit + 16)):
+                subprocess.run([_deep_filter(), "-D", "-a", str(int(lim)), "-o", os.path.join(d, k), b], check=True,
+                               capture_output=True, timeout=300)
+            o = os.path.join(d, "o", "to.wav")
+            _tron_nghi(o, os.path.join(d, "im", "to.wav"))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", o, "-ac", "2", "-c:a", "pcm_s16le", o + ".2.wav"], check=True)
+            shutil.move(o + ".2.wav", dst)
+        log("Lọc ồn môi trường bằng AI (DeepFilterNet)")
+        return dst
+    except Exception as e:  # noqa: BLE001
+        log(f"Lọc ồn bằng AI: bỏ qua, dùng cách lọc nhẹ ({type(e).__name__}: {e})")
+        return src
+
+
+# giọng rõ: bớt ù ở 250 Hz, sáng phụ âm ở 3-5 kHz, dịu tiếng xì
+CLEAR = ("highpass=f=90,equalizer=f=250:t=q:w=1.1:g=-3,equalizer=f=3200:t=q:w=0.9:g=3.5,equalizer=f=5200:t=q:w=1.2:g=2,"
+         "deesser=i=0.35:m=0.5:f=0.5")
+
+
 def level_voice(src, dst, log, up=10.0, down=6.0):
     """Kéo câu nói nhỏ lên, câu nói to xuống cho cả video nghe đều (mic xa gần làm câu lệch nhau 8-10 dB, chỉnh 1 mức
     chung thì câu nhỏ vẫn nhỏ). Đo theo từng chỗ có tiếng nói, chỗ nghỉ giữ mức của câu bên cạnh nên không dội tiếng ồn.

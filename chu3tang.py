@@ -27,7 +27,47 @@ VONG = ("tim", "dong", "cam")
 
 
 def bat(cfg):
-    return (cfg.get("title") or {}).get("look") == "3_tang"
+    t = cfg.get("title") or {}
+    if t.get("look") != "3_tang":
+        return False
+    _phong(t.get("fonts") or {}, cfg.get("_fonts_dirs") or [])
+    return True
+
+
+def _so_do(path):
+    """(cỡ em, đỉnh chữ, chiều cao chữ hoa, hệ số bề rộng) theo cỡ chữ của libass, đo từ tệp font."""
+    from fontTools.ttLib import TTFont
+    f = TTFont(path)
+    o, h, u = f["OS/2"], f["hhea"], f["head"].unitsPerEm
+    w = o.usWinAscent + o.usWinDescent
+    return u / w, o.usWinAscent / w, (getattr(o, "sCapHeight", 0) or 0.7 * u) / w, (h.ascent - h.descent) / w
+
+
+def _phong(fonts, dirs):
+    """Đổi phông bằng skill.json: "title": {"fonts": {"key": [tên, tệp, cỡ], "lead": [tên, tệp], "hand": [tên, tệp]}}.
+    "key" dùng chung cho mọi từ khoá để cả video cùng một kiểu chữ."""
+    global F_COND, F_LEAD, F_HAND, LOOK
+    import extras
+    for k in ("key", "lead", "hand"):
+        v = fonts.get(k)
+        p = extras.find_font(dirs, (v[1],)) if v else None
+        if not p:
+            continue
+        try:
+            em, asc, cap, rong = _so_do(p)
+        except Exception:  # noqa: BLE001  tệp font lạ: giữ phông mặc định
+            continue
+        MET[v[1]] = (em, asc, cap)
+        pnn.W_FIX[v[1]] = rong
+        f = (v[0], v[1])
+        if k == "lead":
+            F_LEAD = f
+        elif k == "hand":
+            F_HAND = f
+        else:
+            F_COND = f
+            co = int(v[2]) if len(v) > 2 else 230
+            LOOK = {m: (f, co) + x[2:] for m, x in LOOK.items()}
 
 
 def _d(x):

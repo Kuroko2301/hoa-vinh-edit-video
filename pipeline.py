@@ -962,7 +962,7 @@ def norm_word(w):
     return re.sub(r"[^\wÀ-ỹ]", "", w.lower())
 
 
-def plan_cuts(words, total, cfg, log):
+def plan_cuts(words, total, cfg, log, snap=None):
     c = cfg["cut"]
     fillers = {norm_word(x) for x in c.get("fillers", [])}
     kept = [w for w in words if norm_word(w["w"]) not in fillers]
@@ -984,6 +984,22 @@ def plan_cuts(words, total, cfg, log):
                 log("Cắt chỗ nói lại: " + ", ".join(
                     " ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in rt))
                 kept = [w for k, w in enumerate(kept) if k not in drop_idx]
+        for key, fn, name in (("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
+            hit = fn(kept) if c.get(key) else []
+            if hit:
+                log(f"Cắt {name}: " + " | ".join(" ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in hit))
+                near = snap or (lambda t: t)
+                remove += [(near(t0), near(t1) if key == "tails" else near(t1 - 0.03)) for t0, t1, _, _ in hit]
+                gone = {k for _, _, i0, i1 in hit for k in range(i0, i1)}
+                for _, _, i0, _ in hit if key == "tails" else []:      # câu mất phần đuôi vẫn có dấu chấm để ngắt phụ đề
+                    if i0 and not re.search(r"[.,!?…]$", kept[i0 - 1]["w"]):
+                        kept[i0 - 1] = dict(kept[i0 - 1], w=kept[i0 - 1]["w"] + ".")
+                kept = [w for k, w in enumerate(kept) if k not in gone]
+                if key == "restarts":                                  # bỏ câu giữa xong có thể lòi ra 2 cụm y hệt đứng cạnh nhau
+                    rt = speechfix.find_retakes(kept)
+                    remove += [(near(t0), near(t1 - 0.03)) for t0, t1, _, _ in rt]
+                    gone = {k for _, _, i0, i1 in rt for k in range(i0, i1)}
+                    kept = [w for k, w in enumerate(kept) if k not in gone]
         if c.get("stretch", True):
             st = speechfix.stretched(kept, float(c.get("max_syllable", 0.62)))
             remove += st
@@ -1025,6 +1041,8 @@ def plan_cuts(words, total, cfg, log):
                     nxt.append((r1, e0))
             segs = nxt
         segs = [(s, e) for s, e in segs if e - s >= 0.12]
+        if c.get("restarts"):   # mẩu vụn còn sót giữa hai chỗ cắt, không có chữ nào: nghe như tiếng giật
+            segs = [(s, e) for s, e in segs if e - s >= 0.25 or e - s >= 0.16 and any(s - 0.03 <= w["s"] < e for w in kept)]
         span = sum(e - s for s, e in segs)
         # Whisper "nghe nhầm" (tiếng ồn/nhạc) cho mốc thời gian dồn cục → đừng cắt mất cả video
         if total > 4 and (span < 0.3 * total or len(kept) / max(span, 0.1) > 8):
@@ -1113,6 +1131,8 @@ def find_highlights(words):
         found.append({"kind": "dims", "t": time_at(m.start()),
                       "text": f"{_fmt(_f(m.group(1)))}x{_fmt(_f(m.group(2)))}m"})
     for m in re.finditer(NUM + r"\s*(?:m2|m²|mét [vd]u[oôơ]ng|mét 2)", low):
+        if _f(m.group(1)) < 8:   # "chưa tới 100 triệu 1 mét vuông" là đơn giá, không phải diện tích
+            continue
         found.append({"kind": "area", "t": time_at(m.start()), "text": f"{_fmt(_f(m.group(1)))} m²"})
     # "1 trệt 1 lầu", "1 trệt 1 lửng 2 lầu" -> kết cấu (form + chữ nhấn ghi "1 Trệt • 1 Lầu")
     def _could_build(pos):   # "có thể xây lên 1 trệt 3 lầu" là tiềm năng, không phải nhà hiện tại
@@ -2033,7 +2053,14 @@ def stage_transcribe(workdir, log):
     words = speechfix.fix_words(words, cfg["whisper"].get("fix_words"), log)
     import duong
     words = duong.fix_speech(fix_names(words, facts, log), facts, log, S.get("listing"))
-    S["words"] = speechfix.fix_price(words, facts, log)
+    words = speechfix.fix_price(words, facts, log)
+    if (cfg.get("replace") or {}).get("tỷ") == "đồng":   # skill ghi "Đồng": "6.5 tỷ" đọc là "6 đồng 5"
+        for a, b in zip(words, words[1:]):
+            m = re.fullmatch(r"(\s*\d+)[.,](\d{1,2})", a["w"])
+            k = re.fullmatch(r"(\s*)(?:tỷ|tỉ)([.,!?…]*)", b["w"])
+            if m and k:
+                a["w"], b["w"] = m.group(1), f"{k.group(1)}đồng {m.group(2)}{k.group(2)}"
+    S["words"] = words
     _save(workdir, S)
 
 
@@ -2041,15 +2068,17 @@ def stage_cut(workdir, log):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     voice, vinfo, words = S["voice"], S["vinfo"], S["words"]
     total = vinfo["duration"]
+    snap = None
     if cfg["cut"].get("by_audio") and cfg["cut"].get("enabled", True):
         import macdinh
         import numpy as np
         raw = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(tmp, "voice16k.wav"), "-f", "s16le", "-"],
                              capture_output=True).stdout
-        cfg["cut"]["_quiet"] = macdinh.quiet_gaps(np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0, words,
-                                                  float(cfg["cut"]["max_gap"]))
+        sound = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+        cfg["cut"]["_quiet"] = macdinh.quiet_gaps(sound, words, float(cfg["cut"]["max_gap"]), float(cfg["cut"].get("keep", 0.1)))
+        snap = lambda t: macdinh.snap(sound, t)  # noqa: E731
         log(f"Đo âm thanh: thấy {len(cfg['cut']['_quiet'])} chỗ ngập ngừng / im lặng để cắt gọn")
-    segs, new_words, new_dur = plan_cuts(words, total, cfg, log)
+    segs, new_words, new_dur = plan_cuts(words, total, cfg, log, snap)
     is_video = bool(vinfo.get("video"))
     voice_wav = os.path.join(tmp, "voice_cut.wav")
     aroll = os.path.join(tmp, "aroll.mp4")
@@ -2283,9 +2312,14 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     new_words, new_dur, base, voice_wav, overlays = (S["new_words"], S["new_dur"], S["base"],
                                                      S["voice_wav"], S["overlays"])
+    cleaned = False
     if cfg["audio"].get("target_lufs") is not None and cfg["audio"].get("level", True):
         try:   # câu nói nhỏ kéo lên, câu to kéo xuống, rồi mới chỉnh cả video về đúng độ to TikTok
             import macdinh
+            if cfg["audio"].get("denoise") == "ai":
+                got = macdinh.clean_voice(voice_wav, os.path.join(tmp, "voice_clean.wav"), log,
+                                          float(cfg["audio"].get("denoise_db", 14)))
+                cleaned, voice_wav = got != voice_wav, got
             voice_wav = macdinh.level_voice(voice_wav, os.path.join(tmp, "voice_level.wav"), log)
         except Exception as e:  # noqa: BLE001
             log(f"Âm lượng giọng: không chỉnh đều được, giữ giọng gốc ({e})")
@@ -2583,7 +2617,10 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     a = cfg["audio"]
     af = []
     if a.get("denoise", True):
-        af.append("highpass=f=70,afftdn=nr=10:nf=-45")
+        af.append("highpass=f=70" if cleaned else "highpass=f=70,afftdn=nr=10:nf=-45")   # lọc 2 lần là méo giọng
+    if a.get("clear"):
+        import macdinh
+        af.append(macdinh.CLEAR)
     af.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=120")
     if a.get("target_lufs") is not None:   # đo trước rồi chỉnh đúng 1 mức: giọng đều, không phập phồng
         import macdinh
