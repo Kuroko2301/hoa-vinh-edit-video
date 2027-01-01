@@ -2363,6 +2363,11 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         import chihang
         face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
         ok = chihang.make_form(S, cfg, highlights, form_png, face_y, log)
+    elif form_t is not None and cfg["form"].get("style") == "hieu_thich_nha":
+        import hieuthichnha
+        ok = hieuthichnha.make_form(cfg, highlights, form_png, base,
+                                    [form_t + x for x in (0.2, 0.8, 1.4, 2.0) if form_t + x < new_dur - 0.05], log,
+                                    S.get("facts"), new_words)
     elif form_t is not None and cfg["form"].get("style") == "phat_nha_ngon" and frame and os.path.exists(frame):
         import phatnhangon
         face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
@@ -2588,7 +2593,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             ins += ["-loop", "1", "-i", form_png]
             fin = max(0.01, float(cfg["form"].get("fade", 0.35)))
             fg.append(f"[{idx}:v]format=rgba,fade=t=in:st={form_t:.3f}:d={fin:.2f}:alpha=1[fm]")
-            fg.append(f"[{cur}][fm]overlay=0:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
+            truot = float(cfg["form"].get("slide", 0) or 0)    # bảng lướt từ mép trái vào, chậm dần
+            fx = f"'-W*pow(max(0,1-(t-{form_t:.3f})/{truot:.2f}),3)'" if truot > 0 else "0"
+            fg.append(f"[{cur}][fm]overlay={fx}:0:enable='gte(t,{form_t:.3f})':shortest=1[fmo]")
             idx += 1
         cur = "fmo"
     cv = cfg.get("cover") or {}

@@ -205,11 +205,11 @@ def _price(low, log=None):
 
 def _price_body(low):
     # 1) ngay sau chữ "giá"
-    for m in re.finditer(r"giá[^\d\n]{0,25}" + NUM + r"\s*(?:tỷ|tỉ|ty|tỳ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+    for m in re.finditer(r"giá[^\d\n]{0,25}" + NUM + r"\s*(?:tỷ|tỉ|ty|tỳ)(?:[ \t]*(\d{1,3})(?![ \t]*(?:\d|m|tầng|pn|phòng|lầu|[x×*]|[.,]\d)))?", low):
         return _val(m)
     # 2) mọi "N tỷ", bỏ "giảm 1 tỷ", lấy số hay gặp nhất (bằng nhau thì số lớn nhất)
     cands = []
-    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ|tỳ)(?:\s*(\d{1,3})(?!\s*(?:m|tầng|pn)))?", low):
+    for m in re.finditer(NUM + r"\s*(?:tỷ|tỉ|tỳ)(?:[ \t]*(\d{1,3})(?![ \t]*(?:\d|m|tầng|pn|phòng|lầu|[x×*]|[.,]\d)))?", low):
         before = low[max(0, m.start() - 18):m.start()]
         if re.search(r"(?:giảm|bớt|hạ|chênh|lỗ)(?!.*\bcòn\b)", before):
             continue
