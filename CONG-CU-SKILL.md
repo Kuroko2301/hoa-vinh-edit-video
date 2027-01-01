@@ -46,6 +46,12 @@ Kiểu **`chi_hang`** (đặt ở `title.style`, `emphasis.style`, `form.style`,
 - `subtitles.style`: `o_do`: phụ đề 1–2 dòng in hoa nghiêng, ô đỏ (`highlight`) chạy theo từ đang nói; tự đổi độ cao nếu đè mặt; "8 tỷ 9" viết gọn "8T9".
 - `watermark`: `text`, `x`, `y`, `size`, `opacity`: tên thương hiệu mờ suốt video.
 
+Kiểu **`tram`** (đặt ở `title.style`, `emphasis.style`, `cover.style`, file `tram.py`): thẻ động màu cam hoặc vàng theo 8 video mẫu chị Trâm.
+- Mở đầu: nhãn đường · quận, dòng "4 × 22M · 6.x Đ" và một cảnh hoạt hình. `title.scene`: `auto` | `chon_nha` | `tin_nhan` | `duong_dua` | `bien_hieu`; `title.theme`: `auto` | `cam` | `vang`. `auto` đổi theo căn, cùng một căn luôn ra cùng kiểu.
+- Thẻ hiện lúc nói: khuôn đất kín màn hình (có nở hậu), xếp tầng, sơ đồ vị trí, bảng giá trượt từ trái, cặp chữ trắng + cam. Chữ kiểu "vừa gửi", "hiếm", "công nhận" chỉ hiện khi người nói có nói.
+- `cover.style`: `tram`: bìa vàng QUẬN | tên đường đỏ | băng trắng "7Đ5 - TL".
+- `subtitles.unit`, `title.unit` (kiểu `hieu_thich_nha`): đổi chữ đơn vị giá trên màn hình, ví dụ `"Đồng"`.
+
 Kiểu **`cuong`** (đặt ở `title.style`, `emphasis.style`, file `cuong.py`): tiêu đề và chữ nhấn là thẻ hình xanh – vàng.
 - Tiêu đề có ngay từ khung hình đầu: `lead` ("Nhà phố") / tên đường – quận / viên xanh kích thước + thẻ vàng giá `6.x TỶ` (`exact_price`: true thì hiện đúng giá), giữ `duration` giây.
 - Thẻ hiện đúng lúc nói: Kết cấu, Phòng ngủ | Vệ sinh, Ngang | Dài, giá, hẻm / mặt tiền, pháp lý, điểm mạnh, "Liên hệ XEM NHÀ"; danh sách "Vị trí" đánh số
@@ -76,6 +82,8 @@ Skill Hiếu Thích Nhà (theo 28 video mẫu CTV Hiếu 29/12): `skills/hieu-th
 Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-selfie.zip` (cầm máy tự quay), `skills/moi-gioi-duy-toan-than.zip` (quay toàn thân). Chữ thương hiệu: Selfie "MÔI GIỚI DI", Toàn thân "MÔI GIỚI DUY". Hai skill viết giá bằng "Đồng", không dùng "Tỷ".
 Skill Chị Hằng – Nhà Chính Chủ (theo 8 video mẫu 31/12): `skills/chi-hang-nha-chinh-chu.zip`. Giá viết "T" thay "Tỷ", không hiện mã số căn, không sửa giọng (`voice_fix` tắt).
 Skill Anh Cường – Thẻ xanh vàng (theo 8 video mẫu 31/12, bám kiểu của 5 video tháng 12): `skills/anh-cuong-the-xanh-vang.zip`. Không form cuối, không logo, không sửa giọng (`voice_fix` tắt).
+
+Skill Trâm Nhà Đẹp (theo 8 video mẫu 01/01/2027): `skills/tram-nha-dep-the-cam.zip` (thẻ động) và `skills/tram-nha-dep-chu-vang.zip` (chữ vàng, giá ghi "Đồng"). Không form cuối, không sửa giọng (`voice_fix` tắt).
 
 ## Chính tả tên đường (tự chạy cho mọi skill)
 `duong.py` đối chiếu tên đường AI nghe được và tên đọc từ ảnh tin đăng với `assets/duong_hcm.json` (đường TP.HCM theo quận),
