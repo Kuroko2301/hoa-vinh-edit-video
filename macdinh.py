@@ -232,14 +232,65 @@ def groups(words, nmin=3, nmax=4):
 
 
 # ---------------------------------------------------------- âm lượng ----
-def loudness_gain(wav, chain, target, log):
-    """Đo độ to (LUFS) sau khi lọc ồn + nén, trả về dB cần cộng để ra đúng target."""
+def level_voice(src, dst, log, up=10.0, down=6.0):
+    """Kéo câu nói nhỏ lên, câu nói to xuống cho cả video nghe đều (mic xa gần làm câu lệch nhau 8-10 dB, chỉnh 1 mức
+    chung thì câu nhỏ vẫn nhỏ). Đo theo từng chỗ có tiếng nói, chỗ nghỉ giữ mức của câu bên cạnh nên không dội tiếng ồn.
+    Trả về tệp đã chỉnh, hoặc tệp gốc nếu không cần / không đo được."""
+    import wave
+
+    import numpy as np
+    with wave.open(src) as w:
+        sr, ch, n, sw = w.getframerate(), w.getnchannels(), w.getnframes(), w.getsampwidth()
+        if sw != 2 or n < sr:
+            return src
+        a = np.frombuffer(w.readframes(n), np.int16).reshape(-1, ch).astype(np.float32) / 32768
+    mono = a.mean(1)
+    mono = mono - np.convolve(mono, np.ones(sr // 120) / (sr // 120), "same")     # bỏ tiếng ù trầm trước khi đo
+    hop = sr // 20
+    k = len(mono) // hop
+    p = (mono[:k * hop].reshape(k, hop) ** 2).mean(1)
+    db = 10 * np.log10(np.convolve(p, np.ones(5) / 5, "same") + 1e-10)
+    top = np.percentile(db, 90)
+    talk = db > max(top - 22, np.percentile(db, 5) + 6)
+    if talk.sum() < 20:
+        return src
+    t = np.arange(k) * 0.05
+    ts, ps = t[talk], 10 ** (db[talk] / 10)
+    w_ = np.exp(-0.5 * ((t[:, None] - ts[None]) / 0.7) ** 2) + 1e-12
+    lev = 10 * np.log10((w_ * ps).sum(1) / w_.sum(1))         # độ to quanh mỗi thời điểm, chỉ tính lúc có tiếng nói
+    g = np.clip(np.percentile(lev[talk], 60) - lev, -down, up)
+    spread = float(np.percentile(lev[talk], 95) - np.percentile(lev[talk], 5))
+    if spread < 3:
+        return src
+    env = np.interp(np.arange(len(a)) / sr, t + 0.025, g)
+    out = a * (10 ** (env / 20))[:, None].astype(np.float32)
+    peak = float(np.abs(out).max())
+    if peak > 0.98:
+        out *= 0.98 / peak                                     # mức chung được đo và chỉnh lại ở bước sau
+    with wave.open(dst, "wb") as w:
+        w.setnchannels(ch); w.setsampwidth(2); w.setframerate(sr)
+        w.writeframes((out * 32767).astype(np.int16).tobytes())
+    log(f"Âm lượng giọng: các câu to nhỏ lệch nhau {spread:.0f} dB, chỉnh cho đều ({g.min():+.0f} tới {g.max():+.0f} dB)")
+    return dst
+
+
+def loudness_gain(wav, chain, target, log, limiter=""):
+    """Đo độ to (LUFS) sau khi lọc ồn + nén, trả về dB cần cộng để ra đúng target. `limiter`: bộ chặn đỉnh đứng sau,
+    đo lại qua nó vì chặn đỉnh làm nhỏ đi 1-2 dB."""
     r = subprocess.run(["ffmpeg", "-nostats", "-i", wav, "-af", ",".join(chain + ["ebur128=framelog=quiet"]),
                         "-f", "null", "-"], capture_output=True, text=True, timeout=300)
     m = re.findall(r"I:\s*(-?[\d.]+) LUFS", r.stderr)
     if not m or float(m[-1]) < -60:
         return 0.0
     g = max(-20.0, min(30.0, target - float(m[-1])))
+    for _ in range(3 if limiter else 0):
+        r = subprocess.run(["ffmpeg", "-nostats", "-i", wav, "-af",
+                            ",".join(chain + [f"volume={g:.2f}dB", limiter, "ebur128=framelog=quiet"]), "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=300)
+        got = re.findall(r"I:\s*(-?[\d.]+) LUFS", r.stderr)
+        if not got or abs(target - float(got[-1])) < 0.2:
+            break
+        g = min(30.0, g + min(3.0, target - float(got[-1])))
     log(f"Âm lượng giọng: đo {float(m[-1]):.1f} LUFS, chỉnh {g:+.1f} dB về {target:g} LUFS (chuẩn TikTok)")
     return g
 

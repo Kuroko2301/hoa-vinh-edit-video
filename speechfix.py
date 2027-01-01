@@ -38,6 +38,7 @@ COMMON_FIXES = [
     (r"(một|1) dệt", "1 trệt"), (r"(\d+) chiếc cánh", r"\1 chiếc tránh"), (r"bá (tầng|lầu)", r"3 \1"),
     (r"chìm nghiệm", "chiêm nghiệm"), (r"(không|có) chủ điện", r"\1 trụ điện"), (r"(không|công) nhận đủ", "công nhận đủ"),
     (r"nhanh lật", "nhanh lận"), (r"(\d+) đồng lật", r"\1 đồng lận"),
+    (r"(?:thay|thuê|theo) (?:ý )?thích", "theo ý thích"), (r"dài vào lạm", "dài vào là"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
@@ -133,6 +134,11 @@ STUTTER = set("la co thi cua va o cai can minh em anh no voi cho nay de ma duoc 
               "hem duong dien ket so chu".split())
 
 
+# số đếm đứng trước "đồng / tỷ", kèm các chữ Whisper hay nghe lẫn
+SO_DOC = {2: {"hai"}, 3: {"ba"}, 4: {"bốn"}, 5: {"năm"}, 6: {"sáu", "xáu", "xá", "sá", "sấu", "xấu"}, 7: {"bảy", "bẩy"},
+          8: {"tám"}, 9: {"chín", "chính"}, 10: {"mười"}}
+
+
 def fix_price(words, facts=None, log=None):
     """Nối số bị tách ("4" + ".1" -> "4.1") và sửa giá nghe nhầm: "8 đồng chính" -> "8 đồng 9";
     "8 tầng chính" / "8 tầng 9" -> "8 đồng 9" khi con số đó sát giá trong tin đăng (nhà 5 tầng, giá 8.7 tỷ)."""
@@ -144,6 +150,15 @@ def fix_price(words, facts=None, log=None):
             continue
         out.append(dict(w))
     price = float((facts or {}).get("price") or 0)
+    # giá nói bằng chữ: "sáu đồng 2", hay nghe thành "xá đồng 2" (căn Nguyễn Nhữ Lãm 01/01: giá nói 6 đồng 2, tin 5.999,
+    # không ra số nên không so được với tin). Chỉ đổi khi con số sát giá trong tin đăng
+    for i in range(len(out) - 1):
+        n = next((v for v, ws in SO_DOC.items() if _core(out[i]["w"]) in ws), None)
+        if n and price and _core(out[i + 1]["w"]) in ("đồng", "tỷ", "tỉ") and abs(n - price) <= 1 \
+                and not re.search(r"[.,!?…]$", out[i]["w"].strip()):
+            if log:
+                log(f"Sửa giá nghe nhầm: “{out[i]['w'].strip()} {out[i + 1]['w'].strip()}” → “{n} đồng”")
+            out[i]["w"] = re.match(r"\s*", out[i]["w"]).group() + str(n)
     for i in range(1, len(out) - 1):
         m = re.fullmatch(r"\d{1,2}", out[i - 1]["w"].strip())
         don = out[i]["w"].strip().lower()

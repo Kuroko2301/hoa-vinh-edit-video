@@ -92,6 +92,9 @@ def spoken_facts(words):
             digits += t
             vals.add(base + int(digits) / (10 ** len(digits)))
             vals.add(base + int(t) / (10 ** len(t)))
+        if m.group(2) != "tỷ" and m.group(2) != "tỉ" and re.match(r"\s*\d", m.group(3) or "") and len(vals) > 1 and \
+                not re.match(r"\s*(?:mặt|căn|nhân|chỗ|hẻm|xe|năm|tháng|bên|tấm|triệu)\b", low[m.end():]):
+            vals.discard(base)   # "6 đồng 2" là 6.2 tỷ, không phải 6 tỷ: tin ghi 6 thì phải sửa
         add("price", m, sorted(vals))
         if m.group(2) == "tầng":
             out[-1]["tang"] = True
