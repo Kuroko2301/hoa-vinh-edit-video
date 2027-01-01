@@ -396,15 +396,44 @@ def _first(hs, kind, ok=lambda h: True):
     return next((h for h in hs if h["kind"] == kind and ok(h)), None)
 
 
-def title_lines(highlights, tit):
+_QUAN = ("Tân Phú|Tân Bình|Bình Tân|Bình Thạnh|Gò Vấp|Phú Nhuận|Thủ Đức|Bình Chánh|Hóc Môn|Nhà Bè|Củ Chi|Cần Giờ").split("|")
+_DI_XA = re.compile(r"\b(di chuyển|đi|về|qua|sang|bằng|gần|như là|các quận|đến|kết nối)\b", re.I)
+
+
+def _dia_chi(highlights, facts=None, words=()):
+    """(đường, quận) của chính căn nhà. Tin đăng là chuẩn; không có tin đăng thì chỉ lấy theo lời nói khi
+    đó không phải nơi "di chuyển về..." ("các quận trung tâm như là quận Tân Bình" không phải quận của nhà)."""
+    facts = facts or {}
+
+    def truoc(t):
+        return " ".join(w["w"] for w in words if t - 2.2 <= w["s"] < t - 0.01)
+
+    def duong_ok(h):
+        x = re.sub(r"^(Đường|Phố)\s+", "", h["text"], flags=re.I)
+        if re.match(r"\d+([.,]\d+)?\s*m", x) or (x[:1].islower() and not re.search(r"\d", x)):
+            return False        # "Đường 16m", "Đường độc đạo": không phải tên đường
+        return bool(facts.get("street")) or not _DI_XA.search(truoc(h["t"]))
+    st = _first(highlights, "street", duong_ok)
+    dis = _first(highlights, "district", lambda h: not h["text"].lower().startswith("phường")
+                 and (facts.get("district") or not _DI_XA.search(truoc(h["t"]))))
+    if not dis:
+        cau = " ".join(re.sub(r"[,.!?]+$", "", w["w"]) for w in words)
+        m = re.search(r"(?:trung tâm|ngay tại|nằm ngay|tại|ở) (?:quận )?(" + "|".join(_QUAN) + r")\b", cau, re.I)
+        if m and not _DI_XA.search(cau[max(0, m.start() - 12):m.start()]):
+            t = next(q for q in _QUAN if q.lower() == m.group(1).lower())
+            pre = "Huyện" if t in ("Bình Chánh", "Hóc Môn", "Nhà Bè", "Củ Chi", "Cần Giờ") else "TP" if t == "Thủ Đức" else "Quận"
+            dis = {"kind": "district", "t": 0.0, "text": f"{pre} {t}"}
+    return st, dis
+
+
+def title_lines(highlights, tit, facts=None, words=()):
     if tit.get("lines"):
         return (list(tit["lines"]) + ["", "", ""])[:3]
 
     def bare(x):
         y = re.sub(r"^(Đường|Phố|Quận|Huyện|Phường)\s+", "", x or "", flags=re.I)
         return x if (re.search(r"\d", y) or len(y) <= 3) else y
-    st = _first(highlights, "street")
-    dis = _first(highlights, "district", lambda h: not h["text"].lower().startswith("phường"))
+    st, dis = _dia_chi(highlights, facts, words)
     l1 = " – ".join(bare(h["text"]) for h in (st, dis) if h).upper()
     parts = []
     d = _first(highlights, "dims")
@@ -431,7 +460,7 @@ def events(ev, words, highlights, cfg, duration, form_t, info, names, ass_color,
     sub, tit = cfg["subtitles"], cfg["title"]
     v = _Ve(ev, cfg, text_w, ass_color, ass_time, ass_escape)
     st = cfg.get("_htn") or {}
-    lines = title_lines(highlights, tit) if tit.get("enabled") else ["", "", ""]
+    lines = title_lines(highlights, tit, cfg.get("_facts"), words) if tit.get("enabled") else ["", "", ""]
     title_end = 0.0
     if any(lines):
         title_end = min(float(tit.get("duration", 4.8)), duration - 0.5)
@@ -520,3 +549,201 @@ def faces(base, words, cfg, names, overlays, form_t, duration, log):
             moved += out[i][0] < 640
     cfg["_htn"] = out
     log(f"Né mặt: dò {len(out)} khối chữ, {moved} khối có mặt ở gần chỗ chữ")
+
+
+# ===================================================== bảng giá cuối video ====
+# Vẽ theo ảnh chụp video của Hiếu (rộng 881 px, khung video bắt đầu từ y = 146), nhân FK ra khung 1080.
+FK, FY = 1080 / 881, 146
+F_TEN, F_GIA = "BarlowCondensed-BlackItalic.ttf", "Anton-Regular.ttf"
+_GOLD = [(0, (222, 122, 8)), (.3, (250, 170, 22)), (.55, (255, 226, 70)), (.8, (255, 246, 160)), (1, (255, 255, 238))]
+_TREN = [(14, .6), (40, 1), (75, .2), (150, 1), (165, .95), (230, .4), (300, .05), (400, .05), (480, .6), (540, 1), (580, .75),
+         (640, .35), (700, .15), (755, .9), (790, .5)]
+_DUOI = [(14, .2), (40, .95), (70, .3), (130, .05), (215, .1), (255, 1), (290, .6), (370, .1), (470, .9), (500, 1), (560, .3),
+         (720, .05), (765, .9), (790, .5)]
+_RUY = [(914, .3), (945, .62), (965, .5), (982, .26), (1003, .2), (1030, .95), (1036, .9), (1050, .3), (1064, .12),
+        (1090, .42), (1103, .6)]
+_XANH = [(914, (0, 30, 125)), (922, (4, 50, 175)), (938, (12, 84, 243)), (958, (4, 92, 252)), (975, (4, 70, 218)),
+         (1000, (4, 54, 172)), (1030, (6, 42, 138)), (1060, (5, 33, 114)), (1086, (4, 30, 108))]
+_RUY_T = [(207, 914), (191, 938), (183.5, 964), (191, 990), (207, 1018), (219, 1042), (219, 1064), (209, 1084), (186, 1102.5)]
+_RUY_P = [(251, 914), (229, 934), (219, 960), (227, 984), (245, 1014), (259, 1040), (260, 1060), (250, 1085), (233, 1102.5)]
+
+
+def _noi(x, stops):
+    """Nội suy màu (hoặc số) theo các mốc."""
+    import numpy as np
+    xs = [s[0] for s in stops]
+    if isinstance(stops[0][1], tuple):
+        return np.stack([np.interp(x, xs, [s[1][k] for s in stops]) for k in range(3)], -1)
+    return np.interp(x, xs, [s[1] for s in stops])
+
+
+def _khung(k):
+    """Khung xanh viền vàng + dải ruy băng. k = số px cho 1 px ảnh mẫu. Trả ảnh RGBA, gốc (8, 893)."""
+    import numpy as np
+    from PIL import Image
+    w, h = int(788 * k), int(216 * k)
+    X, Y = np.meshgrid((np.arange(w) + .5) / k + 8, (np.arange(h) + .5) / k + 893)
+
+    def sdf(x0, y0, x1, y1, r):
+        qx = np.abs(X - (x0 + x1) / 2) - (x1 - x0) / 2 + r
+        qy = np.abs(Y - (y0 + y1) / 2) - (y1 - y0) / 2 + r
+        return np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
+    ngoai, trong = sdf(14.5, 899, 790, 1102.5, 46), sdf(25.5, 916, 780, 1085.5, 36)
+
+    def phu(d):
+        return np.clip(.5 - d * k, 0, 1)[..., None]
+    # viền vàng: sáng tối chạy dọc theo cạnh, mép ngoài và mép trong có gờ sáng
+    ty = np.clip((Y - 930) / 140, 0, 1)
+    g = _noi(X, _TREN) * (1 - ty) + _noi(X, _DUOI) * ty
+    canh = np.clip((np.abs(X - 402) - 358) / 14, 0, 1) * np.clip((96 - np.abs(Y - 1000)) / 30, 0, 1)
+    g = g * (1 - canh) + canh * _noi(Y, [(930, .85), (965, .45), (1000, .1), (1035, .15), (1065, .8)])
+    vi_tri = np.clip(-ngoai / np.maximum(trong - ngoai, 1e-3), 0, 1)        # 0 mép ngoài, 1 mép trong
+    g = np.clip(g + _noi(vi_tri, [(0, .1), (.16, .2), (.26, 0), (.68, 0), (.76, -.3), (.84, -.25), (.9, .5), (1, .6)]), 0, 1)
+    vang = _noi(g, _GOLD)
+    xanh = _noi(Y, _XANH) * np.clip(.45 + .55 * (-trong) / 9, .45, 1)[..., None]
+    img = vang * (1 - phu(trong)) + xanh * phu(trong)
+    # ruy băng chữ S, đổ bóng nhẹ xuống nền xanh
+
+    def cong(q, y):
+        """Đường cong trơn (Hermite bậc 3) qua các điểm (x, y)."""
+        px, py = np.array(q, float).T
+        doc = np.gradient(px, py)
+        i = np.clip(np.searchsorted(py, y) - 1, 0, len(py) - 2)
+        c = py[i + 1] - py[i]
+        u = (y - py[i]) / c
+        return ((2 * u ** 3 - 3 * u ** 2 + 1) * px[i] + (u ** 3 - 2 * u ** 2 + u) * c * doc[i]
+                + (3 * u ** 2 - 2 * u ** 3) * px[i + 1] + (u ** 3 - u ** 2) * c * doc[i + 1])
+    yy = np.clip(Y[:, 0], 914, 1102.5)
+    tr, ph = (cong(q, yy)[:, None] for q in (_RUY_T, _RUY_P))
+    d = np.maximum(np.maximum(tr - X, X - ph) * .86, 914.5 - Y)
+    bong = np.clip(1 - d / 7, 0, 1) * .5 * phu(trong)[..., 0]
+    img = img * (1 - bong[..., None])
+    gr = _noi(Y + (X - 220) * -.35 * np.clip((Y - 1000) / 40, 0, 1), _RUY)
+    gr = np.clip(gr + .45 * np.clip(1 - np.abs(d + 1) / 1.1, 0, 1), 0, 1)
+    a = phu(d)
+    img = img * (1 - a) + _noi(gr, _GOLD) * a
+    out = np.concatenate([np.clip(img, 0, 255), phu(ngoai) * 255], -1).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+def gia_form(highlights, facts=None, words=()):
+    """Số giá trên bảng, không kèm đơn vị: 3.8, 3.58, 4.X (khi chỉ nghe "hơn 4 tỷ"). "" = không biết giá."""
+    ps = [h for h in highlights if h["kind"] == "price" and h.get("value")]
+    if not ps:
+        return ""
+    le = [h for h in ps if abs(h["value"] - round(h["value"])) > 1e-6]
+    v = float((ps[0] if (facts or {}).get("price") else (le or ps)[-1])["value"])     # câu chốt giá nói sau cùng và rõ nhất
+    if abs(v - round(v)) < 1e-6 and not (facts or {}).get("price"):
+        cau = " ".join(w["w"] for w in words)
+        if re.search(rf"\b(hơn|trên|nhỉnh|nhỉn|nhỉ|nhĩ|nhích) {int(v)} (tỷ|tỉ|đồng)|\b{int(v)} (tỷ|tỉ|đồng) (mấy|hơn)\b", cau, re.I):
+            return f"{int(v)}.X"
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def bang_gia(gia, ten, quan, font_dirs):
+    """Ảnh RGBA của bảng ở cỡ 1080 (rộng ~966 px)."""
+    import extras
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+    import numpy as np
+    k = FK * 2
+    im = _khung(k)
+
+    def xy(x, y):
+        return (x - 8) * k, (y - 893) * k
+
+    def lop(fnt, txt, cx, day, cao, rong, ss=""):
+        """Mặt nạ chữ: chữ in cao `cao`, chân chữ ở y = day, giữa cx, rộng tối đa `rong` (px ảnh mẫu)."""
+        f = extras.find_font(font_dirs, (fnt,))
+        em = 400
+        ft = ImageFont.truetype(f, em)
+        b = ft.getbbox("H", anchor="ls")
+        em = em * cao * k / -b[1]
+        for _ in range(3):
+            ft = ImageFont.truetype(f, int(em))
+            q = ft.getbbox(txt, anchor="ls")
+            if q[2] - q[0] <= rong * k:
+                break
+            em *= rong * k / (q[2] - q[0]) * .995
+        # chữ bị thu nhỏ thì nâng chân chữ lên cho vẫn nằm giữa dòng
+        cap = -ft.getbbox("H", anchor="ls")[1]
+        x, y = xy(cx, day)
+        m = Image.new("L", im.size, 0)
+        ImageDraw.Draw(m).text((x - (q[0] + q[2]) / 2, y - (cao * k - cap) / 2), txt, font=ft, fill=255, anchor="ls")
+        return m
+
+    def doi(m, dx, dy):
+        return ImageChops.offset(m, int(round(dx * k)), int(round(dy * k)))
+    # giá: vàng cam có ánh sáng, viền sáng góc trái trên, bóng đen mềm
+    m = lop(F_GIA, gia, 112, 1035.5, 79, 134) if gia else \
+        ImageChops.lighter(lop(F_GIA, "LIÊN", 112, 985, 34, 110), lop(F_GIA, "HỆ", 112, 1037, 34, 110))
+    b = doi(m, 2, 2.5).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(3 * k))
+    im.paste((0, 0, 12), (0, 0), b.point(lambda v: min(255, int(v * 1.5))))
+    yy = np.arange(im.height) / k + 893
+    mau = _noi(yy, [(955, (255, 176, 22)), (990, (253, 172, 18)), (1003, (255, 232, 10)), (1014, (255, 222, 20)),
+                    (1026, (253, 178, 30)), (1037, (252, 190, 40))])
+    nen = Image.fromarray(np.repeat(mau[:, None, :], im.width, 1).astype(np.uint8), "RGB")
+    im.paste(nen, (0, 0), m)
+    im.paste((255, 250, 222), (0, 0), ImageChops.subtract(m, doi(m, 1.1, 1.1)))
+    # tên đường + quận: trắng, bóng xanh đậm cứng
+    dong = [(ten, 998, 47, 480), (quan, 1077, 43, 430)] if ten and quan else [(ten or quan, 1024, 54, 470)]
+    for txt, day, cao, rong in dong:
+        m = lop(F_TEN, txt, 513 if day < 1030 else 504, day, cao, rong)
+        for s in range(1, 9):
+            im.paste((8, 20, 74), (0, 0), doi(m, s * .5, s * .5))
+        im.paste((250, 252, 255), (0, 0), m)
+    return im.resize((int(788 * FK), int(216 * FK)), Image.LANCZOS)
+
+
+def _mat(base, times):
+    """(đỉnh đầu, cằm) của mặt lớn nhất lúc form hiện, hoặc None."""
+    import subprocess
+    import cv2
+    import numpy as np
+    import extras
+    det = cv2.FaceDetectorYN.create(extras.YUNET, "", (540, 960), 0.6)
+    out = []
+    for t in times:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", base, "-frames:v", "1", "-vf",
+                              "scale=540:960", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True).stdout
+        if len(raw) != 540 * 960 * 3:
+            continue
+        d = det.detect(np.frombuffer(raw, np.uint8).reshape(960, 540, 3))[1]
+        if d is not None and len(d):
+            f = max(d, key=lambda r: r[2] * r[3])
+            out.append((2 * float(f[1]) - .7 * float(f[3]), 2 * float(f[1] + f[3])))
+    return (min(a for a, _ in out), max(b for _, b in out)) if out else None
+
+
+def make_form(cfg, highlights, path, base, times, log, facts=None, words=()):
+    """Bảng giá xanh viền vàng ở câu chào cuối: giá | TÊN ĐƯỜNG / QUẬN. Nằm ngang bụng, né mặt."""
+    from PIL import Image
+    fc = cfg["form"]
+    gia = gia_form(highlights, facts, words)
+    st, dis = _dia_chi(highlights, facts, words)
+    ten = ""
+    if st:
+        t = re.sub(r"^(Đường|Phố)\s+", "", st["text"], flags=re.I)
+        ten = st["text"] if re.search(r"\d", t) or len(t) <= 3 else t
+    ten, quan = ten.upper(), (dis["text"] if dis else "").upper()
+    if not ten:
+        log("CẢNH BÁO: form cuối không có tên đường. Bỏ ảnh chụp tin đăng vào thư mục căn nhà để form điền đủ")
+    if not (ten or quan):
+        ten = str(fc.get("name") or "").upper()      # không biết địa chỉ: ghi tên thương hiệu
+        if not (ten and gia):
+            return False
+    im = bang_gia(gia, ten, quan, cfg["_fonts_dirs"])
+    W, H = cfg["output"]["width"], cfg["output"]["height"]
+    y, cao = float(fc.get("y", 924)), 204 * FK
+    try:
+        mat = _mat(base, times)
+    except Exception as e:  # noqa: BLE001
+        mat = None
+        log(f"Form cuối: không dò được mặt ({e})")
+    if mat and y < mat[1] + 30 and y + cao > mat[0] - 20:
+        duoi, tren = mat[1] + 30, mat[0] - 20 - cao
+        y = duoi if duoi + cao <= float(fc.get("y_max", 1440)) else max(float(fc.get("y_min", 240)), tren)
+    out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    out.alpha_composite(im, (int(8 * FK), int(y - 6 * FK)))
+    out.save(path)
+    log(f"Form cuối: {gia or 'liên hệ'} | {ten} | {quan} ở y = {int(y)}")
+    return True
