@@ -38,6 +38,17 @@ COMMON_FIXES = [
     (r"(một|1) dệt", "1 trệt"), (r"(\d+) chiếc cánh", r"\1 chiếc tránh"), (r"bá (tầng|lầu)", r"3 \1"),
     (r"chìm nghiệm", "chiêm nghiệm"), (r"(không|có) chủ điện", r"\1 trụ điện"), (r"(không|công) nhận đủ", "công nhận đủ"),
     (r"nhanh lật", "nhanh lận"), (r"(\d+) đồng lật", r"\1 đồng lận"),
+    # giọng anh Duy (3 clip căn Tân Hòa Đông, Nguyễn Nhữ Lãm 01/01/2027)
+    (r"sân (?:trượng|trường|trưởng|thượn)(?! học)", "sân thượng"), (r"(\d+) (?:hồ|phồng|phòng|hòng) ngủ", r"\1 phòng ngủ"),
+    (r"(?:ngăn|ngan|ngàn) (\d+(?:[.,]\d+)?|ba|bốn|năm|sáu|bảy)", r"ngang \1"), (r"(?:gà|giài|dại) (\d+(?:[.,]\d+)?)", r"dài \1"),
+    (r"(xe hơi|ô tô|xe tải) (?:ngủi|ngũ|ngụ) nhà", r"\1 ngủ nhà"), (r"chục đường", "trục đường"),
+    (r"rất nói nhanh", "kết nối nhanh"), (r"kinh doanh (?:tự|từ|được) tóc", "kinh doanh làm tóc"), (r"tân bình", "Tân Bình"),
+    (r"bình tân", "Bình Tân"), (r"tân phú", "Tân Phú"), (r"gò vấp", "Gò Vấp"),
+    (r"ngủi nhà", "ngủ nhà"), (r"(một|1) đề chủ", "1 đời chủ"), (r"ngang ba (ha|mét|nha|nè)", r"ngang 3 \1"),
+    (r"ngang bốn (ha|mét|nha|nè)", r"ngang 4 \1"), (r"ngang năm (ha|mét|nha|nè)", r"ngang 5 \1"), (r"ngang sáu (ha|mét|nha|nè)", r"ngang 6 \1"),
+    (r"chủ trà chỉ", "chủ chào chỉ"), (r"đường (?:chiếc|chước|trướt) nhà", "đường trước nhà"),
+    (r"(hướng|theo|đường|ra|qua) văn anh", r"\1 Phan Anh"), (r"(đó|đây) nó nhanh vào", r"\1 kết nối nhanh vào"),
+    (r"(?:nằm|nầm|đầu) đường cũng được", "đậu đường cũng được"), (r"rộng rãi hơn là quý", "rộng rãi lắm quý"),
     (r"(?:thay|thuê|theo) (?:ý )?thích", "theo ý thích"), (r"dài vào lạm", "dài vào là"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
@@ -217,6 +228,95 @@ def find_retakes(words, min_len=3, max_span=6.0, stutter=False):
         else:
             i += 1
     return cuts
+
+
+# chữ đệm, không tính khi so hai câu có cùng ý không
+DEM = set("và thì là mà đó nè ha nha nhé á à ờ luôn nữa này kia đây rồi cũng có một 1 cái chỗ ở như thế vậy quý anh chị em của chúng ta mình "
+          "đang được cho với nhà căn".split())
+# câu dừng ngay sau các chữ này là bỏ dở
+DO_DANG = {"ngang", "ngăn", "dài", "giá", "là", "một", "1", "của", "và", "đặc", "với", "những", "các", "tới", "gần"}
+
+
+def phrases(words, gap=0.9, comma=True):
+    """[(i0, i1, hết_câu)]: cụm nói, ngắt ở dấu câu hoặc chỗ nghỉ rất dài (nghỉ ngắn giữa câu không tính)."""
+    out, a = [], 0
+    for i, w in enumerate(words):
+        t = w["w"].strip()
+        rest = words[i + 1]["s"] - w["e"] if i + 1 < len(words) else 9
+        end = bool(re.search(r"[.!?…]$", t))
+        if end or rest > gap or (comma and t.endswith(",")):
+            out.append((a, i + 1, end or rest > gap))
+            a = i + 1
+    if a < len(words):
+        out.append((a, len(words), True))
+    return out
+
+
+def restarts(words, max_words=18):
+    """Câu nói hỏng rồi nói lại theo cách khác (không y hệt nên find_retakes không thấy). Trả về như find_retakes.
+    - câu bỏ dở: "Và nhà của chúng ta ngang... Và căn này..."
+    - câu sau mở đầu giống câu trước: "ở đây kinh doanh X, ở đây kinh doanh Y" -> giữ câu sau
+    - ý câu trước nằm gọn trong câu ngay sau. Câu có con số mà câu sau không nhắc lại thì luôn giữ."""
+    P, out, drop = phrases(words), [], set()
+    tok = [_core(w["w"]) for w in words]
+    for k, (a, b, _) in enumerate(P):
+        if k + 1 >= len(P) or k in drop:
+            continue
+        n = [t for t in tok[a:b] if t]
+        a2, b2 = P[k + 1][:2]
+        b3 = P[min(k + 3, len(P) - 1)][1]
+        if words[a2]["s"] - words[a]["s"] > 14 or len(n) > max_words or len(n) < 2:
+            continue
+        sau, xa = tok[a2:b2], tok[a2:b3]
+        so = [t for t in n if re.search(r"\d", t)]
+        if any(t not in xa for t in so):
+            continue
+        why = None
+        truoc = tok[P[k - 2][0] if k > 1 else P[0][0]:a]
+        if n[-1] in DO_DANG and P[k][2] and words[a2]["s"] - words[b - 1]["e"] > 0.35 and len(n) <= 9:
+            why = "bỏ dở"
+        def dau(x):
+            while x and x[0] in ("và", "đó", "thì", "rồi", "nhưng", "nên"):
+                x = x[1:]
+            return x
+        p, q = dau(n), dau([t for t in sau if t])
+        same = 0
+        while same < min(len(p), len(q)) and p[same] == q[same]:
+            same += 1
+        if not why and same >= 4 and len(p) <= 9 and len(q) > same:
+            why = "nói lại"
+        y = [t for t in n if t not in DEM]
+        # câu mở đầu video giới thiệu vị trí: câu sau có nhắc lại tên đường cũng không phải nói lại
+        if a == 0 or words[a]["s"] < 4 or not re.search(r"[.,!?…]$", words[a - 1]["w"].strip()):
+            y = []
+        if not why and len(set(y)) >= (2 if so else 3) and sum(t in xa for t in y) >= (1 if len(y) < 3 else 0.85) * len(y):
+            why = "trùng ý"
+        # "khỏi phải lo, căn này chỉ cần xách vali vào thôi và khỏi phải lo luôn, chỉ cần xách vali vào là ở": giữa 2 câu cùng ý
+        if not why and len(set(y)) >= 5 and sum(t in xa for t in y) >= 0.6 * len(y) and all(t in xa or t in truoc for t in y):
+            why = "trùng ý"
+        if why:
+            drop.add(k)
+            out.append((words[a]["s"], words[a2]["s"], a, a2))
+    return out
+
+
+def tails(words, keep_every=3):
+    """Câu đệm cuối câu lặp hoài "(đó / nè / ha) quý anh chị (ha / nha)": giữ lần đầu, lần cuối và cứ 3 lần giữ 1."""
+    tok = [_core(w["w"]) for w in words]
+    hit = []
+    for a, b, end in phrases(words, comma=False):
+        j = b
+        while j > a and tok[j - 1] in ("ha", "nha", "nhé", "nhá", "nè", "á"):
+            j -= 1
+        if j - 3 <= a + 1 or tok[j - 3:j] != ["quý", "anh", "chị"]:
+            continue
+        j -= 3
+        while j > a + 2 and tok[j - 1] in ("đó", "nè", "ha", "nha"):
+            j -= 1
+        if tok[j - 1] in ("cho", "của", "với", "mời", "thì", "là", "chào", "và"):
+            continue
+        hit.append((words[j]["s"], words[b - 1]["e"], j, b))
+    return [h for k, h in enumerate(hit) if 0 < k < len(hit) - 1 and k % keep_every]
 
 
 def say_again(words):

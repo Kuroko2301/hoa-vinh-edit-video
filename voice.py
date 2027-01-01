@@ -380,6 +380,9 @@ def _verify(audio, fx, check):
             a16 = soxr.resample(mono, SR, 16000).astype(np.float32)
         except Exception:  # noqa: BLE001
             a16 = mono[::3].astype(np.float32)
+        pk = float(np.abs(a16).max()) if len(a16) else 0.0
+        if 0.001 < pk < 0.6:     # mic thu nhỏ quá Whisper hay bịa chữ: kéo to lên rồi mới nghe lại
+            a16 = a16 * (0.6 / pk)
         try:
             heard = check(a16) or ""
         except Exception:  # noqa: BLE001
@@ -505,6 +508,10 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
             if ok:
                 best = (patched, L)
                 break
+            if k < tries - 1 and not fx.get("next_num") and _stray(_words_to_digits(fx.get("heard", "")), fx["text"]):
+                # còn nghe đuôi số cũ ("6 đồng" + "2"): mốc chữ lệch, che rộng thêm một chút rồi thử lại
+                fx["t1"] = fx["t1"] + 0.1
+                fx["room"] = max(fx["room"], fx["t1"])
         if best is None:
             fx = first if first.get("heard") or not longer else dict(first, heard=longer.get("heard", ""))
         if best is None and fx.get("parts"):   # cả câu không được thì thử từng số

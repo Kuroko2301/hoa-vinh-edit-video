@@ -583,6 +583,16 @@ def parse_facts(text, log=None):
     F["extras"] = ex[:2]
     lm = _landmark(text)
     if lm:
+        # "GẦN CHỢ TÂN KY TÂN QUY" -> "... TÂN KỲ TÂN QUÝ": đủ dấu theo tên đường thật
+        import duong
+        ws = lm.split()
+        for n in (4, 3):
+            if len(ws) > n:
+                got = duong.spell(" ".join(w.capitalize() for w in ws[-n:]), F.get("district"))
+                if strip_accents(got).upper() == strip_accents(" ".join(ws[-n:])) and _accents(got) >= _accents(" ".join(ws[-n:])):
+                    ws[-n:] = got.upper().split()
+                    break
+        lm = " ".join(ws)
         F["landmark"] = lm
         # phường đọc nhầm từ cụm tiện ích ("Kế bên AEON Tân Phú") thì bỏ; tên phường có thật
         # ("đối diện công viên Tây Thạnh, P.Tây Thạnh") thì giữ

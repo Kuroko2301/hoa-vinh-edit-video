@@ -245,7 +245,7 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
         best, bs = None, -1.0
         for i, (f, fi) in enumerate(fillers):
             sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
-            if bl.get("strict") and used.get(f, 0) >= 2:   # 1 cảnh hiện tối đa 2 lần
+            if bl.get("strict") and used.get(f, 0) >= int(bl.get("repeat", 2)):   # 1 cảnh hiện tối đa 2 lần
                 sc = -99.0
             if sc > bs:
                 best, bs = i, sc

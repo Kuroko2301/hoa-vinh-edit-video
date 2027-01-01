@@ -84,3 +84,12 @@ sửa trước khi làm phụ đề, tiêu đề, ảnh bìa và form. Chỉ s�
 ## Âm lượng giọng
 Skill có `audio.target_lufs` (-14 = chuẩn TikTok): câu nói nhỏ được kéo lên, câu to kéo xuống cho đều rồi mới chỉnh cả video về đúng mức.
 Tắt phần kéo đều: `"audio": {"level": false}`.
+- `"denoise": "ai"`: lọc ồn môi trường bằng DeepFilterNet (tải 1 lần, lỗi thì tự về cách lọc nhẹ). `"clear": true`: giọng rõ hơn (bớt ù, sáng phụ âm).
+
+## Cắt sát hơn (chỉ bật khi skill khai báo)
+- `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.
+- `cut.tails`: bớt câu đệm cuối câu lặp lại "đó quý anh chị ha" (giữ lần đầu, lần cuối, cứ 3 lần giữ 1).
+- `cut.keep`: chừa bao nhiêu giây ở mỗi đầu chỗ nghỉ (mặc định 0.1). `broll.repeat`: mỗi cảnh trám hiện tối đa mấy lần (mặc định 2, cần `strict`).
+
+## Phông chữ kiểu 3 tầng
+`title.fonts`: `{"key": [tên font, tệp, cỡ], "lead": [tên, tệp], "hand": [tên, tệp]}`; `key` dùng chung cho mọi từ khoá.
