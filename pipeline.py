@@ -1691,7 +1691,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang", "cuong"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang", "cuong", "tram"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1731,7 +1731,12 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     hang = tit.get("enabled") and tit.get("style") == "chi_hang"
     htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
     the_cuong = tit.get("enabled") and tit.get("style") == "cuong"
-    if the_cuong:
+    the_tram = tit.get("enabled") and tit.get("style") == "tram"
+    if the_tram:
+        # Kiểu "Trâm Nhà Đẹp – Thẻ cam": tiêu đề, chữ nhấn, sơ đồ là chuỗi khung đã vẽ sẵn (tram.py)
+        title_end = (cfg.get("_tram") or {}).get("title_end", 0.0)
+        info["sfx"] = (cfg.get("_tram") or {}).get("sfx", {})
+    elif the_cuong:
         # Kiểu "Anh Cường": tiêu đề và chữ nhấn là thẻ hình đã vẽ sẵn (cuong.py)
         title_end = (cfg.get("_cg") or {}).get("title_end", 0.0)
         info["sfx"] = {"ding": (cfg.get("_cg") or {}).get("ding", [])}
@@ -1788,7 +1793,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
                    f"\\fscx70\\fscy70\\t(0,220,\\fscx108\\fscy108)\\t(220,340,\\fscx100\\fscy100)}}{txt}")
 
     # Chữ nhấn (giá, diện tích...)
-    if pnn or htn or mgd or hang or the_cuong:
+    if pnn or htn or mgd or hang or the_cuong or the_tram:
         pass   # đã vẽ chung trong events của từng kiểu
     elif emp.get("enabled") and emp.get("style") == "board":
         import mograph
@@ -2429,6 +2434,12 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if tit.get("enabled") and tit.get("style") == "cuong":
         import cuong
         cards += cuong.plan(S, cfg, highlights, base, form_t, tmp, log)
+    if tit.get("enabled") and tit.get("style") == "tram":
+        import moigioiduy
+        import tram
+        cards += tram.plan(S, cfg, highlights, base, form_t, tmp, log)
+        kin = [(t0, t1, "", "mgd", None) for t0, t1, _, k, ex in cards if k == "tram" and ex.get("kin")]
+        overlays = moigioiduy.bo_canh_bi_the_che(overlays, kin, S, log)
     boards = []
     mgc = cfg.get("mograph") or {}
     faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []
@@ -2473,7 +2484,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if cfg["subtitles"].get("enabled") and cfg["subtitles"].get("style") == "hieu_thich_nha":
         import hieuthichnha
         try:
-            hieuthichnha.faces(base, new_words, cfg, fact_names(cfg["_facts"]), overlays, form_t, new_dur, log)
+            hieuthichnha.faces(base, new_words, cfg, fact_names(cfg["_facts"]), overlays, form_t, new_dur, log, highlights)
         except Exception as e:  # noqa: BLE001
             log(f"Né mặt: bỏ qua ({e})")
     info = build_ass(new_words, new_dur, cfg, highlights, ass, form_t, busy, boards)
@@ -2524,7 +2535,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                       f":eof_action=pass[cm{j}]")
             cur = f"cm{j}"
             idx += 1
-        if kind == "mg" and extra:   # thẻ chữ động: chuyển động đã có sẵn trong khung hình
+        if kind in ("mg", "tram") and extra:   # thẻ chữ động: chuyển động đã có sẵn trong khung hình
             ins += ["-framerate", str(extra["fps"]), "-start_number", str(extra["start"]),
                     "-t", f"{extra['n'] / extra['fps']:.4f}", "-i", extra["mau"]]
             fg.append(f"[{idx}:v]format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB[cd{j}]")
@@ -2587,7 +2598,12 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             import moigioiduy
             cpng = os.path.join(tmp, "bia.png")
             ftop = extras.face_top(base, [0.0, 0.1])
-            if moigioiduy.make_form(S, cfg, highlights, cpng, ftop, tmp, log):
+            if cv.get("style") == "tram":
+                import tram
+                co_bia = tram.lam_bia(S, cfg, highlights, cpng, ftop, log)
+            else:
+                co_bia = moigioiduy.make_form(S, cfg, highlights, cpng, ftop, tmp, log)
+            if co_bia:
                 cd = float(cv.get("duration", 0.1))
                 ins += ["-loop", "1", "-t", f"{cd + 0.1:.3f}", "-i", cpng]
                 fg.append(f"[{idx}:v]format=rgba[bia]")
@@ -2648,6 +2664,8 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         for t0, t1, png, kind, extra in cards:
             if kind == "cg" and not extra["main"]:
                 continue   # lớp chữ của cùng một thẻ: không kêu thêm tiếng
+            if kind == "tram":
+                continue   # tiếng của từng mảnh đã có trong info["sfx"]
             times.setdefault(kind, []).append(t0)
         evs = extras.sfx_events(sc, times, sdirs)
         if evs:

@@ -173,6 +173,8 @@ def _num_span(ws, i):
                 break                                  # "4 tỷ | 38 mét vuông"
             if nx == "phong" and before in ("lung", "lau", "tret", "tang"):
                 break                                  # "1 trệt 2 lầu | 4 phòng ngủ"
+            if before in ("tang", "lau") and nx not in UNIT:
+                break                                  # "5 tầng | 1 giếng trời"
             if before in ("m", "met") and not re.fullmatch(r"\d{1,2}", k):
                 break
         elif k not in UNIT:
@@ -358,6 +360,31 @@ def _low(toks):
     return out
 
 
+def _don_vi(t, unit):
+    """"7.5 TỶ" -> "7.5 ĐỒNG" khi skill ghi subtitles.unit; không ghi thì giữ nguyên."""
+    if not unit or not re.fullmatch(r"(?:tỷ|tỉ|ty)[.,!]?", t, re.I):
+        return t
+    return unit.upper() if t[:2].isupper() else unit.capitalize() if t[:1].isupper() else unit.lower()
+
+
+def _gia_tat(words, highlights):
+    """Người nói nói tắt giá ("chỉ 7.8 thôi", "7 đồng 8" mà máy nghe "708"): thêm đơn vị để lên chữ nhấn."""
+    p = next((h for h in highlights if h["kind"] == "price" and h.get("value")), None)
+    a, _, b = f"{float(p['value']):.3f}".rstrip("0").partition(".") if p else ("", "", "")
+    if not b:
+        return words
+    out = []
+    for i, w in enumerate(words):
+        t = w["w"].strip().rstrip(".,!?").replace(",", ".")
+        nx = _key(words[i + 1]["w"]) if i + 1 < len(words) else ""
+        if t in (f"{a}.{b}", f"{a}0{b}") and nx not in UNIT - {"nha", "can", "phong"}:
+            g = (w["s"] + w["e"]) / 2
+            out += [dict(w, w=f"{a}.{b}", e=g), dict(w, w="đồng" + w["w"].strip()[len(t):], s=g)]
+        else:
+            out.append(w)
+    return out
+
+
 class _Ve:
     def __init__(self, ev, cfg, text_w, col, tm, esc):
         self.ev, self.cfg, self.tw, self.col, self.tm, self.esc = ev, cfg, text_w, col, tm, esc
@@ -420,9 +447,10 @@ def title_lines(highlights, tit):
     l3, p = "", _first(highlights, "price")
     if p and p.get("value"):
         v = float(p["value"])
-        l3 = f"{int(math.floor(v))}.x Ty" if v - math.floor(v) >= 0.05 else f"{int(v)} Ty"
+        dv = tit.get("unit", "Ty")
+        l3 = f"{int(math.floor(v))}.x {dv}" if v - math.floor(v) >= 0.05 else f"{int(v)} {dv}"
         if tit.get("exact_price"):
-            l3 = f"{v:.2f}".rstrip("0").rstrip(".") + " Ty"
+            l3 = f"{v:.2f}".rstrip("0").rstrip(".") + f" {dv}"
     return [l1, " - ".join(parts), l3]
 
 
@@ -443,7 +471,11 @@ def events(ev, words, highlights, cfg, duration, form_t, info, names, ass_color,
                 v.row([(t, 0.0)], f, em, ys[i], WHITE if i == 1 else YELLOW, title_end, 0.12, 0.25)
         info["title"].append(0.0)
     end = form_t if form_t is not None and not sub.get("through_form") else duration
-    groups = [g for g in plan([w for w in words if w["s"] < end - 0.05], cfg, names)]
+    unit = sub.get("unit", "")
+    groups = [g for g in plan([w for w in (_gia_tat(words, highlights) if unit else words) if w["s"] < end - 0.05], cfg, names)]
+    if unit:
+        for g in groups:
+            g["rows"] = [(k, [(_don_vi(t, unit), x) for t, x in toks], hot) for k, toks, hot in g["rows"]]
     key_em, lead_em = float(sub.get("key_size", 118)), float(sub.get("lead_size", 58))
     gap, hold = float(sub.get("row_gap", 26)), float(sub.get("hold", 0.7))
     sfx = info.setdefault("sfx", {})
@@ -490,7 +522,7 @@ def events(ev, words, highlights, cfg, duration, form_t, info, names, ass_color,
     return title_end
 
 
-def faces(base, words, cfg, names, overlays, form_t, duration, log):
+def faces(base, words, cfg, names, overlays, form_t, duration, log, highlights=()):
     """Vị trí mặt người nói (đỉnh, cằm) lúc mỗi khối chữ hiện, để khối chữ né mặt. Lúc đang chiếu B-roll thì bỏ qua."""
     import subprocess
     import cv2
@@ -500,6 +532,8 @@ def faces(base, words, cfg, names, overlays, form_t, duration, log):
     end = form_t if form_t is not None and not sub.get("through_form") else duration
     det = cv2.FaceDetectorYN.create(extras.YUNET, "", (540, 960), 0.6)
     out, moved = {}, 0
+    if sub.get("unit"):
+        words = _gia_tat(words, highlights)
     for i, g in enumerate(plan([w for w in words if w["s"] < end - 0.05], cfg, names)):
         fs = []
         for t in (g["t0"] + 0.1, (g["t0"] + g["t1"]) / 2, g["t1"] + 0.2):
