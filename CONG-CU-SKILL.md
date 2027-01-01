@@ -80,3 +80,7 @@ Skill Anh Cường – Thẻ xanh vàng (theo 8 video mẫu 31/12, bám kiểu c
 ## Chính tả tên đường (tự chạy cho mọi skill)
 `duong.py` đối chiếu tên đường AI nghe được và tên đọc từ ảnh tin đăng với `assets/duong_hcm.json` (đường TP.HCM theo quận),
 sửa trước khi làm phụ đề, tiêu đề, ảnh bìa và form. Chỉ sửa khi chắc; tên lạ giữ nguyên và ghi cảnh báo trong nhật ký.
+
+## Âm lượng giọng
+Skill có `audio.target_lufs` (-14 = chuẩn TikTok): câu nói nhỏ được kéo lên, câu to kéo xuống cho đều rồi mới chỉnh cả video về đúng mức.
+Tắt phần kéo đều: `"audio": {"level": false}`.

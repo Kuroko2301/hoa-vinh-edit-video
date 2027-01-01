@@ -329,7 +329,7 @@ def _landmark(text):
         # cần ít nhất 1 tên riêng viết hoa (AEON, Vincom...) chứ không phải "gần chợ" chung chung
         if not words or not any(x[:1].isupper() for x in words) or len(" ".join(words)) < 3:
             continue
-        if words[0].lower() in ("quận", "phường", "đường", "giá", "dt", "diện", "trung"):
+        if words[0].lower() in ("quận", "phường", "đường", "giá", "dt", "diện", "trung", "mt", "mtkd", "mặt", "hxh", "hxt"):
             continue
         return (pre + " " + " ".join(words)).upper()
     return ""

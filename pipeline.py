@@ -1966,8 +1966,10 @@ def _name_key(s):
 
 def fix_names(words, facts, log=None):
     """Sửa chữ Whisper nghe gần đúng tên riêng của căn: "lưỡi bắn bích" -> "Luỹ Bán Bích", "Cân Phú" -> "Tân Phú".
-    So khớp từng cụm cùng số chữ, bỏ dấu, giống >= 75%, chỉ sai tối đa 1 chữ, không có chữ số."""
+    So khớp từng cụm cùng số chữ, bỏ dấu, giống >= 75%, chỉ sai tối đa 1 chữ, không có chữ số. Chữ sai phải đọc lên gần
+    giống ("rất là phù hợp" không được thành "rất Tân Phú hợp")."""
     import difflib
+    from duong import syl_sim
     names = fact_names(facts)
     if not names or not words:
         return words
@@ -1989,7 +1991,9 @@ def fix_names(words, facts, log=None):
             same = sum(a == b for a, b in zip(cand.split(), key.split()))
             r = difflib.SequenceMatcher(None, cand, key).ratio()
             if r >= 0.75 and same >= n - 1 and not any(c.isdigit() for c in cand) \
-                    and " ".join(seg) != name.lower():
+                    and " ".join(seg) != name.lower() \
+                    and all(syl_sim(x, y) >= (0.5 if n == 2 else 0.4) for x, y in zip(seg, parts) if _name_key(x) != _name_key(y)) \
+                    and not (seg[-1] == "phù" and i + n < len(words) and toks[i + n] == "hợp"):
                 for j, p in enumerate(parts):
                     w = words[i + j]["w"]
                     tail = re.sub(r"^[\wÀ-ỹ]+", "", w)          # giữ dấu câu dính sau chữ
@@ -2279,6 +2283,12 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     new_words, new_dur, base, voice_wav, overlays = (S["new_words"], S["new_dur"], S["base"],
                                                      S["voice_wav"], S["overlays"])
+    if cfg["audio"].get("target_lufs") is not None and cfg["audio"].get("level", True):
+        try:   # câu nói nhỏ kéo lên, câu to kéo xuống, rồi mới chỉnh cả video về đúng độ to TikTok
+            import macdinh
+            voice_wav = macdinh.level_voice(voice_wav, os.path.join(tmp, "voice_level.wav"), log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Âm lượng giọng: không chỉnh đều được, giữ giọng gốc ({e})")
     highlights = find_highlights(new_words)
     if S.get("facts"):
         import houseinfo
@@ -2577,8 +2587,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     af.append("acompressor=threshold=-20dB:ratio=3:attack=5:release=120")
     if a.get("target_lufs") is not None:   # đo trước rồi chỉnh đúng 1 mức: giọng đều, không phập phồng
         import macdinh
-        gain = macdinh.loudness_gain(voice_wav, af, float(a["target_lufs"]), log)
-        af.append(f"volume={gain:.2f}dB,alimiter=limit=0.8:attack=3:release=60:level=false")
+        lim = "alimiter=limit=0.8:attack=3:release=60:level=false"
+        gain = macdinh.loudness_gain(voice_wav, af, float(a["target_lufs"]), log, lim)
+        af.append(f"volume={gain:.2f}dB,{lim}")
     elif a.get("loudnorm", True):
         af.append("loudnorm=I=-14:TP=-1.5:LRA=11")
     af.append(f"afade=t=out:st={max(0, new_dur - fade):.3f}:d={fade:.3f}")
