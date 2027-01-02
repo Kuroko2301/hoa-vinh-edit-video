@@ -771,6 +771,21 @@ def fetch_drive_file(file_id, path, log, waits=DRIVE_WAITS):
     return False
 
 
+def drive_title(url):
+    """Tên thư mục Drive; "" nếu không lấy được (không có cũng không sao)."""
+    m = re.search(r"/folders/([\w-]{10,})", url or "")
+    if not m:
+        return ""
+    try:
+        import html
+        import urllib.request
+        with urllib.request.urlopen(f"https://drive.google.com/embeddedfolderview?id={m.group(1)}", timeout=20) as r:
+            t = re.search(r"<title>([^<]*)</title>", r.read(400000).decode("utf-8", "ignore"))
+        return html.unescape(t.group(1)) if t else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def download_drive(url, dest, log, smart=False):
     """Tải từ Drive. Trả về (danh sách tệp, voice hoặc None, danh sách cảnh trám hoặc None)."""
     import gdown
@@ -984,14 +999,14 @@ def plan_cuts(words, total, cfg, log, snap=None):
                 log("Cắt chỗ nói lại: " + ", ".join(
                     " ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in rt))
                 kept = [w for k, w in enumerate(kept) if k not in drop_idx]
-        for key, fn, name in (("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
-            hit = fn(kept) if c.get(key) else []
+        for key, fn, name in (("repeats", speechfix.repeats, "câu nói lặp"), ("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
+            hit = fn(kept) if c.get(key, key == "repeats" and c.get("restarts")) else []
             if hit:
                 log(f"Cắt {name}: " + " | ".join(" ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in hit))
                 near = snap or (lambda t: t)
                 remove += [(near(t0), near(t1) if key == "tails" else near(t1 - 0.03)) for t0, t1, _, _ in hit]
                 gone = {k for _, _, i0, i1 in hit for k in range(i0, i1)}
-                for _, _, i0, _ in hit if key == "tails" else []:      # câu mất phần đuôi vẫn có dấu chấm để ngắt phụ đề
+                for _, _, i0, _ in hit if key != "restarts" else []:      # câu mất phần đuôi vẫn có dấu chấm để ngắt phụ đề
                     if i0 and not re.search(r"[.,!?…]$", kept[i0 - 1]["w"]):
                         kept[i0 - 1] = dict(kept[i0 - 1], w=kept[i0 - 1]["w"] + ".")
                 kept = [w for k, w in enumerate(kept) if k not in gone]
@@ -1168,7 +1183,7 @@ def find_highlights(words):
             continue
         found.append({"kind": "district", "t": time_at(m.start()),
                       "text": f"{m.group(1).capitalize()} {name}"})
-    for m in re.finditer(r"(đường|phố)\s+((?:[A-ZÀ-Ỹ0-9][\wÀ-ỹ/]*\s?){1,4})", text):
+    for m in re.finditer(r"(đường|(?<!thành )(?<!Thành )phố)\s+((?:[A-ZÀ-Ỹ0-9][\wÀ-ỹ/]*\s?){1,4})", text):
         parts = m.group(2).strip().rstrip(",.").split()
         while len(parts) > 1 and parts[-1].lower() in {"mọi", "và", "có", "nhà", "giá", "quận", "phường"}:
             parts.pop()
@@ -1942,6 +1957,12 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
             log("Thông tin căn (từ tin đăng trong Drive): " + houseinfo.describe(facts))
         else:
             log("Thông tin căn: không đọc được thông tin từ ảnh tin đăng")
+    if not facts.get("street"):      # ảnh tin đăng không đọc ra tên đường: lấy theo tên thư mục ("18.45 Nguyễn Nhữ Lãm")
+        import duong
+        st = duong.from_title(drive_title(drive_url))
+        if st:
+            facts["street"] = st
+            log("Tên đường lấy theo tên thư mục Drive: " + st)
     max_min = float(os.environ.get("MAX_VOICE_MINUTES", "15"))
     if vinfo["duration"] > max_min * 60:
         raise RuntimeError(f"Voice gốc dài {vinfo['duration'] / 60:.1f} phút, vượt giới hạn {max_min:.0f} phút.")
@@ -1993,6 +2014,10 @@ def _name_key(s):
     return strip_accents(s).lower()
 
 
+# chữ thường gặp, không phải tên riêng nghe nhầm: "Bình Tân chứ không phải" từng thành "Bình Tân Phú", "ha quý anh chị" thành "Tân Quý anh chị"
+THUONG = {"chứ", "ha", "nha", "và", "thưa", "là", "thì", "mà", "cho", "của", "cả", "đó", "đây", "ra", "có", "với", "tận", "cần"}
+
+
 def fix_names(words, facts, log=None):
     """Sửa chữ Whisper nghe gần đúng tên riêng của căn: "lưỡi bắn bích" -> "Luỹ Bán Bích", "Cân Phú" -> "Tân Phú".
     So khớp từng cụm cùng số chữ, bỏ dấu, giống >= 75%, chỉ sai tối đa 1 chữ, không có chữ số. Chữ sai phải đọc lên gần
@@ -2022,6 +2047,9 @@ def fix_names(words, facts, log=None):
             if r >= 0.75 and same >= n - 1 and not any(c.isdigit() for c in cand) \
                     and " ".join(seg) != name.lower() \
                     and all(syl_sim(x, y) >= (0.5 if n == 2 else 0.4) for x, y in zip(seg, parts) if _name_key(x) != _name_key(y)) \
+                    and not (n == 2 and any(x in THUONG for x, y in zip(seg, parts) if _name_key(x) != _name_key(y))) \
+                    and not (i and toks[i - 1] == "bình" and seg[0] == "tân") \
+                    and not (seg[-1] == "quý" and i + n + 1 < len(words) and toks[i + n] in ("anh", "vị", "khách", "cô", "bà")) \
                     and not (seg[-1] == "phù" and i + n < len(words) and toks[i + n] == "hợp"):
                 for j, p in enumerate(parts):
                     w = words[i + j]["w"]
@@ -2063,6 +2091,9 @@ def stage_transcribe(workdir, log):
     import duong
     words = duong.fix_speech(fix_names(words, facts, log), facts, log, S.get("listing"))
     words = speechfix.fix_price(words, facts, log)
+    if facts:
+        import houseinfo
+        S["facts"] = facts = houseinfo.chon_kich_thuoc(facts, words, log)
     if (cfg.get("replace") or {}).get("tỷ") == "đồng":   # skill ghi "Đồng": "6.5 tỷ" đọc là "6 đồng 5"
         for a, b in zip(words, words[1:]):
             m = re.fullmatch(r"(\s*\d+)[.,](\d{1,2})", a["w"])
@@ -2336,6 +2367,11 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if S.get("facts"):
         import houseinfo
         highlights = houseinfo.merge(highlights, S["facts"])
+    if str(cfg.get("title", {}).get("style", "")).startswith("mgd_"):
+        import duong
+        highlights = duong.pick_spoken(highlights, log)
+        if (S.get("facts") or {}).get("cap4"):
+            highlights.append({"kind": "cap4", "t": 0.0, "text": "Cấp 4", "src": "info"})
     strong = next((h for h in highlights if h["kind"] == "strong"), None)
     if new_words and (not strong or strong.get("loai") == "SÁT MẶT TIỀN"):
         # tin đăng không nói loại nhà / loại hẻm: lấy theo lời người review ("hẻm ô tô luôn") cho chữ đỏ ở form

@@ -101,6 +101,8 @@ Tắt phần kéo đều: `"audio": {"level": false}`.
 - `"denoise": "ai"`: lọc ồn môi trường bằng DeepFilterNet (tải 1 lần, lỗi thì tự về cách lọc nhẹ; `denoise_db` là mức giảm ồn, mặc định 14). `"clear": true`: giọng rõ hơn (bớt ù, sáng phụ âm).
 
 ## Cắt sát hơn (chỉ bật khi skill khai báo)
+- `cut.repeats`: bỏ câu nói lặp số liệu (2 câu liền nhau cùng ngang x dài), câu "Nếu..." bỏ lửng, cụm 4 chữ trở lên đã nói y hệt ở trước. Không ghi gì thì theo `cut.restarts`. Câu có giá, tên đường, lời chào luôn giữ.
+- Tên đường trên ảnh bìa (2 skill Môi Giới Duy): tin đăng → tên thư mục Drive ("18.45 Nguyễn Nhữ Lãm") → lời nói, chỉ khi là đường có thật và chắc chắn; không chắc thì ghi phường, quận.
 - `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.
 - `cut.tails`: bớt câu đệm cuối câu lặp lại "đó quý anh chị ha" (giữ lần đầu, lần cuối, cứ 3 lần giữ 1).
 - `cut.keep`: chừa bao nhiêu giây ở mỗi đầu chỗ nghỉ (mặc định 0.1). `broll.repeat`: mỗi cảnh trám hiện tối đa mấy lần (mặc định 2, cần `strict`).

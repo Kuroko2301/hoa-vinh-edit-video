@@ -50,6 +50,12 @@ COMMON_FIXES = [
     (r"(hướng|theo|đường|ra|qua) văn anh", r"\1 Phan Anh"), (r"(đó|đây) nó nhanh vào", r"\1 kết nối nhanh vào"),
     (r"(?:nằm|nầm|đầu) đường cũng được", "đậu đường cũng được"), (r"rộng rãi hơn là quý", "rộng rãi lắm quý"),
     (r"(?:thay|thuê|theo) (?:ý )?thích", "theo ý thích"), (r"dài vào lạm", "dài vào là"),
+    # căn Dương Thiệu Tước 01/01/2027
+    (r"dài (?:chủng|chuẫn|chủn|chuẩng)", "dài chuẩn"),
+    (r"(chẳng|chằng) (?:nhận|những|nhẫn) thế", r"\1 những thế"), (r"(?:có )?đu nở (?:hội|hậu|hộ)", "có nở hậu"), (r"nở (?:hội|hộ)", "nở hậu"),
+    (r"(?:con|còn|công) nhận (luôn|đủ|đầy đủ)", r"công nhận \1"), (r"mét vuông (?:con|còn) nhận", "mét vuông công nhận"),
+    (r"(?:gòi|gò|gồi|ngòi) (?:dầu|đầu)", "Gò Dầu"), (r"(?:ime|im e|eon|ion|ê ông|i on) tân phú", "Aeon Tân Phú"),
+    (r"mặt tiền đương", "mặt tiền đường"), (r"chủ (?:trang|tràng) (\d+(?:[.,]\d+)?)", r"chủ chào \1"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
@@ -160,6 +166,9 @@ def fix_price(words, facts=None, log=None):
             out[-1] = dict(out[-1], w=out[-1]["w"] + t, e=w["e"])
             continue
         out.append(dict(w))
+    for a, b in zip(out, out[1:]):      # "ngang tới 5.35 lượng" -> "5.35 lận"
+        if re.search(r"\d$", a["w"]) and _core(b["w"]) == "lượng":
+            b["w"] = b["w"].replace("lượng", "lận")
     price = float((facts or {}).get("price") or 0)
     # giá nói bằng chữ: "sáu đồng 2", hay nghe thành "xá đồng 2" (căn Nguyễn Nhữ Lãm 01/01: giá nói 6 đồng 2, tin 5.999,
     # không ra số nên không so được với tin). Chỉ đổi khi con số sát giá trong tin đăng
@@ -298,6 +307,46 @@ def restarts(words, max_words=18):
             drop.add(k)
             out.append((words[a]["s"], words[a2]["s"], a, a2))
     return out
+
+
+def repeats(words):
+    """Nguyên câu / cụm nói lại (không cần nằm sát nhau). Trả về như find_retakes.
+    - 2 câu liền nhau cùng số liệu, cùng ý: "Nhà mình ngang tới 5.35, dài 12.2. Nhà mình ngang 5.35, dài 12.2": bỏ câu trước
+    - câu bỏ lửng "Nếu quý anh chị đang tìm," mà cụm sau nhắc lại đủ: bỏ
+    - cụm từ 4 chữ trở lên đã nói y hệt ở trước ("77 mét vuông công nhận"): bỏ cụm sau. Câu có giá, lời chào, tên đường thì giữ."""
+    tok = [_core(w["w"]) for w in words]
+    so = lambda ts: {t for t in ts if re.search(r"\d", t)}  # noqa: E731
+    out, gone = [], set()
+
+    def bo(a, b):
+        t1 = words[b]["s"] if b < len(words) else words[b - 1]["e"]
+        out.append((words[a]["s"], t1, a, b))
+        gone.update(range(a, b))
+
+    S = phrases(words, comma=False)
+    for (a, b, _), (a2, b2, _) in zip(S, S[1:]):
+        n, m = [t for t in tok[a:b] if t not in DEM], [t for t in tok[a2:b2] if t not in DEM]
+        if words[a]["s"] >= 4 and so(n) and so(n) <= so(m) and len(n) >= 5 and sum(t in m for t in n) >= 0.7 * len(n):
+            bo(a, b)
+    P = phrases(words)
+    for k, (a, b, _) in enumerate(P):
+        if a in gone or words[a]["s"] < 4:
+            continue
+        n = [t for t in tok[a:b] if t]
+        if k + 1 < len(P) and n[:1] == ["nếu"] and 3 <= len(n) <= 9:
+            m = " ".join(tok[P[k + 1][0]:P[k + 1][1]])
+            if " ".join(n[1:]) in m:
+                bo(a, b)
+                continue
+        while n and n[-1] in ("luôn", "ha", "nha", "nè", "đó", "thôi", "á", "ạ"):
+            n.pop()
+        txt = " ".join(n)
+        if len(n) < 4 or re.search(r"đồng|tỷ|tỉ|giá|chào|cảm ơn|xin|đường|\bem\b", txt):
+            continue
+        truoc = " " + " ".join(t for i, t in enumerate(tok[:a]) if t and i not in gone) + " "
+        if f" {txt} " in truoc:
+            bo(a, b)
+    return sorted(out)
 
 
 def tails(words, keep_every=3):

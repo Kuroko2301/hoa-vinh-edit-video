@@ -44,6 +44,18 @@ def gia(v, don="đ"):
     return f"{whole}{don}{frac}" if frac else f"{whole} ĐỒNG"
 
 
+def _specs(highlights, words):
+    """Như phatnhangon.specs, thêm nhà cấp 4 (tin ghi "C4", không có số tầng)."""
+    s = pnn.specs(highlights, words)
+    if not s["floors"] and any(h["kind"] == "cap4" for h in highlights):
+        s["floors"] = s["floors_short"] = "CẤP 4"
+    return s
+
+
+def _phuong(s):
+    return f"P. {s['ward']}" if s.get("ward") else ""
+
+
 def _dot(x):
     return (x or "").replace(",", ".")
 
@@ -155,7 +167,7 @@ def behind(S, cfg, base, overlays, W, H, FPS, tmp, log):
         return overlays
     words, dur = S["new_words"], S["new_dur"]
     hl = highlights_of(S)
-    s = pnn.specs(hl, words)
+    s = _specs(hl, words)
     form_t = pipeline.form_time(words, dur, cfg)
     lim = (form_t if form_t is not None else dur) - 0.4
     L = float(bn.get("duration", 3.0))
@@ -279,7 +291,7 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     """Quyết định mọi chữ nhấn / thẻ trước khi vẽ; dò mặt để chữ không đè mặt. Lưu vào cfg["_mgd"], trả về cards."""
     import extras
     words, dur = S["new_words"], S["new_dur"]
-    s = pnn.specs(highlights, words)
+    s = _specs(highlights, words)
     s["price_said"] = [h["t"] for h in _said(words, ["price"])]
     lim = (form_t if form_t is not None else dur) - 0.25
     selfie = kind_of(cfg) == "mgd_selfie"
@@ -700,7 +712,7 @@ def bang_xanh(S, cfg, s, highlights, photo):
     spec = " | ".join(z for z in (_dot(s["dims"]).replace("M x ", " x ").rstrip("M") if s["dims"] else "",
                                   s.get("floors_short", "")) if z) or _hot(s, highlights)
     price = f"{float(s['price']):.3f}".rstrip("0").rstrip(".") + " Đồng" if s["price"] else ""
-    rows = [r for r in ((s["street"] or s["district"], 128), (spec, 98)) if r[0]]
+    rows = [r for r in ((s["street"] or _phuong(s) or s["district"], 128), (spec, 98)) if r[0]]
     y = 58
     for t, size in rows:
         g = _nghieng(cfg, t, size, mw, "#E3121C", "white", 7)
@@ -723,7 +735,7 @@ def bang_xanh(S, cfg, s, highlights, photo):
 def make_form(S, cfg, highlights, path, face_y, tmp, log):
     """Vẽ băng form / ảnh bìa vào khung trong suốt đủ cỡ. Trả về False khi chẳng có thông tin gì."""
     from PIL import Image
-    s = pnn.specs(highlights, S["new_words"])
+    s = _specs(highlights, S["new_words"])
     if not (s["street"] or s["district"] or s["price"] or s["area"]):
         return False
     W, H = cfg["output"]["width"], cfg["output"]["height"]
@@ -857,7 +869,7 @@ def _thuong_hieu(v, cfg, duration, t_lo=0.0):
 
 def events(ev, words, highlights, cfg, W, duration, form_t, info, ass_color, ass_time, ass_escape, text_w):
     v = _V(ev, cfg, W, ass_time, ass_color, ass_escape, text_w)
-    P = cfg.get("_mgd") or {"s": pnn.specs(highlights, words), "items": [], "tend": 5.0, "ft": None}
+    P = cfg.get("_mgd") or {"s": _specs(highlights, words), "items": [], "tend": 5.0, "ft": None}
     s, items, tend, ft = P["s"], P["items"], P["tend"], P["ft"]
     sfx = info.setdefault("sfx", {})
     ding = sfx.setdefault("ding", [])
@@ -938,7 +950,7 @@ def _selfie(v, cfg, s, items, t0, tend, ft, info, ding, sfx, W):
 def _toan_than(v, cfg, s, items, t0, tend, ft, info, ding, sfx, W):
     cx = W // 2
     dy = max(-150, min(0, int((ft or 2000) - 20 - 830)))
-    place = " · ".join(x for x in (s["street"], s["district"] or s["ward"]) if x)
+    place = " · ".join(x for x in (s["street"] or _phuong(s), s["district"]) if x)
     head = f"NHÀ {s['floors_short']}" if s.get("floors_short") else (f"{_dot(s['area'])}M²" if s["area"] else "")
     spec = " · ".join(x for x in (_dot(s["dims"]).replace("M x ", " × "), f"{_dot(s['area'])}M²" if s["area"] and s.get("floors_short") else "") if x)
     y = 370 + dy
