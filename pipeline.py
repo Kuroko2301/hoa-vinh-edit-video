@@ -2774,12 +2774,14 @@ def stage_render(workdir, log, on_pct=lambda p: None):
             for fn in os.listdir(d):
                 if fn.lower().endswith((".ttf", ".otf")):
                     shutil.copy(os.path.join(d, fn), os.path.join(allf, fn))
+    # ghi nhãn màu SDR bt709 vào khung hình; chỉ đặt -color_trc ở lệnh xuất thì ffmpeg vẫn ghi "unknown"
+    fg.append("[vout]setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vxuat]")
     fgs = ";\n".join(fg)
     fgfile = os.path.join(tmp, "render.txt")
     with open(fgfile, "w") as fh:
         fh.write(fgs)
     cmd = ["ffmpeg", "-y", "-v", "error"] + ins + [
-        "-filter_complex_script", fgfile, "-map", "[vout]", "-map", "[aout]",
+        "-filter_complex_script", fgfile, "-map", "[vxuat]", "-map", "[aout]",
         "-t", f"{new_dur:.3f}", "-r", str(FPS),
         *XUAT_HINH, *XUAT_TIENG, "-movflags", "+faststart", out]
     run_ffmpeg_progress(cmd, new_dur, on_pct, log)
