@@ -365,12 +365,12 @@ def _dims(low):
     return None
 
 
-CODE_RE = (r"(?:\)|(?m:^)[ \t]*\d+(?:\.\d+)*[A-Z]?\d*)[ \t]*([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?" + NUM + r"\s+(\d{1,2})\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
-           + r"\s+" + NUM + r"\s*(?:tỷ|tỉ|ty)\b[\s,]*((?:[^\W\d_]+\s+){1,6})")
+CODE_RE = (r"(?:\)|(?m:^)[ \t]*\d+(?:\.\d+)*[A-Z]?\d*)[ \t]*([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?" + NUM + r"\s+(\d{1,2}|[Cc]4|(?i:c[ấâa]p ?4))\s+" + NUM + r"(?:\s*/\s*" + NUM + r")?\s+" + NUM
+           + r"\s+" + NUM + r"\s*(?i:tỷ|tỉ|ty)\b[\s,]*((?:[^\W\d_]+\s+){1,6})")
 
 
 # cùng dòng đó khi các con số bị máy đọc dính nhau ("50 4 5 10 6.5 tỷ" thành "50 45 10 6.5 tỷ"): vẫn lấy được đường, phường
-HEAD_RE = (r"(?m)^[ \t]*\d+(?:[./]\d+)*[A-Z]?\d*[ \t]+([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?(\d[\d.,/ ]{4,40}?)\s*(?:tỷ|tỉ|ty)\b"
+HEAD_RE = (r"(?m)^[ \t]*\d+(?:[./]\d+)*[A-Z]?\d*[ \t]+([^\d\n()]{3,40}?)\s+(?:\([^()\n]{1,60}\)\s*)?(\d[\d.,/ ]{4,40}?)\s*(?i:tỷ|tỉ|ty)\b"
            r"[\s,]*((?:[^\W\d_]+\s+){1,6})")
 
 
@@ -394,7 +394,8 @@ def _code_lines(text):
     = <đường> <diện tích> <số tầng> <ngang>/<nở hậu> <dài> <giá> tỷ <phường> <quận>."""
     out = []
     for m in re.finditer(CODE_RE, text):
-        out.append({"street": m.group(1).strip(" -–,"), "area": _f(m.group(2)), "floors": int(m.group(3)),
+        out.append({"street": m.group(1).strip(" -–,"), "area": _f(m.group(2)), "floors": int(m.group(3)) if m.group(3).isdigit() else 0,   # "C4" = nhà cấp 4
+                    "cap4": not m.group(3).isdigit(),
                     "w": _f(m.group(4)), "back": _f(m.group(5)) if m.group(5) else None, "l": _f(m.group(6)),
                     "price": _f(m.group(7)), "tail": m.group(8).strip()})
     return out
@@ -490,7 +491,7 @@ def parse_facts(text, log=None):
         F["floors"] = n
     if struct:
         F["structure"] = struct
-    m = re.search(r"(\d{1,2})\s*(?:pn\b|phòng ngủ)", low)
+    m = re.search(r"(\d{1,2})\s*(?:pn\b|phòng\s+ngủ)", low)
     if m:
         F["rooms"] = int(m.group(1))
     codes = _code_lines(text)
@@ -534,12 +535,15 @@ def parse_facts(text, log=None):
                     cands.append(" ".join(ws[:n - len(di.split())]))
                     break
         wd = _best_spelling(cands)
+    wd = re.sub(r"(?i)^(?:phường|phuong|p\.)\s+(?=\D)", "", wd) if wd else wd     # mã tin ghi cả chữ "Phường Tân Quý"
     wd = fix_ward(wd or _ward(text, di), di)
     if wd:
         F["ward"] = wd
     if codes:
         c = codes[-1]
         F.setdefault("area", c["area"]) if 10 <= c["area"] <= 5000 else None
+        if F.get("dims") and abs(c["w"] - F["dims"][0]) < 0.06 and 0.05 < abs(c["l"] - F["dims"][1]) <= 1.5:
+            F["dims_ma_tin"] = (c["w"], c["l"])     # mã tin ghi 12.2, mô tả ghi 12.5: chờ nghe người nói rồi chọn
         if "dims" not in F and 2 <= c["w"] <= 40 and 4 <= c["l"] <= 120:
             F["dims"] = (c["w"], c["l"])
         if 1 <= c["floors"] <= 15:
@@ -568,6 +572,8 @@ def parse_facts(text, log=None):
             re.search(rf"\b{up}\s*tang\b(?!\s*(?:lau|lung|ham))", strip_accents(low))
         if said and F.get("structure") and re.search(r"san thuong|\btum\b", strip_accents(low)):
             F["floors"] = up
+    if not F.get("floors") and ((codes and codes[-1]["cap4"]) or re.search(r"(?:kết cấu|hiện trạng)\W{0,3}(?:nhà )?cấp 4\b", low)):
+        F["cap4"] = True
     m = re.search(r"nở hậu\s*" + NUM, low)
     back = _f(m.group(1)) if m else (codes[-1]["back"] if codes and codes[-1]["back"] else None)
     if F.get("dims") and back and back > F["dims"][0] and back <= 2 * F["dims"][0]:
@@ -658,6 +664,19 @@ def to_highlights(F):
     if F.get("landmark"):
         add("landmark", F["landmark"])
     return H
+
+
+def chon_kich_thuoc(F, words, log=None):
+    """Dòng mã tin và phần mô tả ghi chiều dài khác nhau (12.2 / 12.5): lấy số mà người trong video nói."""
+    alt = (F or {}).get("dims_ma_tin")
+    if not alt:
+        return F
+    said = {t.strip(".,!?…").replace(",", ".") for w in words for t in w["w"].split()}
+    if _fmt(alt[1]) in said and _fmt(F["dims"][1]) not in said:
+        if log:
+            log(f"Chiều dài trong tin ghi 2 số ({_fmt(alt[1])} và {_fmt(F['dims'][1])}): lấy {_fmt(alt[1])} theo lời nói")
+        F["dims"] = tuple(alt)
+    return F
 
 
 def merge(speech, F):

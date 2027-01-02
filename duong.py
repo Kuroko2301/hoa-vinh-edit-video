@@ -103,6 +103,11 @@ def nearest(name, district):
             real = next(iter(names))
             hits.append((syl_sim(ws[diff[0]], real.split()[diff[0]]), real))
     hits.sort(reverse=True)
+    # cả quận chỉ có đúng 1 đường như vậy và chữ sai cùng vần: "Dương Kiều Tước" -> "Dương Thiệu Tước"
+    if district and len(hits) == 1 and not (len(ws) == 3 and pw[1] in ("van", "thi")):
+        i = next(i for i in range(len(ws)) if _plain(hits[0][1]).split()[i] != pw[i])
+        if strip_accents(_split(ws[i])[1]) == strip_accents(_split(hits[0][1].split()[i])[1]):
+            return hits[0][1]
     need = 0.8 if len(ws) == 3 and pw[1] in ("van", "thi") else 0.5
     if not hits or hits[0][0] < need or (len(hits) > 1 and hits[0][0] - hits[1][0] < 0.12):
         return None
@@ -125,7 +130,7 @@ def fix_speech(words, facts=None, log=None, listing=""):
     in_list = " " + re.sub(r"\W+", " ", (listing or "").lower()) + " "
     core = [re.sub(r"^\W+|\W+$", "", w["w"]) for w in words]
     for i, c in enumerate(core):
-        if c.lower() not in ("đường", "phố"):
+        if c.lower() not in ("đường", "phố") or (c.lower() == "phố" and i and core[i - 1].lower() == "thành"):
             continue
         run = []                                # các chữ viết hoa liền sau "đường", dừng ở dấu câu
         for j in range(i + 1, min(i + 6, len(words))):
@@ -154,3 +159,58 @@ def fix_speech(words, facts=None, log=None, listing=""):
                 and f" {' '.join(run).lower()} " not in in_list:
             log(f"CẢNH BÁO: tên đường “{' '.join(run)}” không có trong danh sách đường TP.HCM, xem lại chính tả giúp nhé")
     return words
+
+
+NOT_STREET = {"phuong", "quan", "huyen", "tp", "tphcm", "ty", "ti", "trieu", "tang", "lau", "hdmg", "gia", "ban", "moi", "can", "nha"}
+
+
+def from_title(title):
+    """Tên đường trong tên thư mục Drive: "Giá mới 5.99 18.45 Nguyễn Nhữ Lãm" -> "Nguyễn Nhữ Lãm". None nếu không có.
+    Ưu tiên tên có trong danh sách đường; tên lạ chỉ nhận khi viết hoa và đứng ngay sau số nhà."""
+    toks = re.split(r"\s+", unicodedata.normalize("NFC", re.split(r"[·|]", title or "")[0]).strip())
+    toks = [re.sub(r"^[^\w]+|[^\w]+$", "", t) for t in toks]
+    plain = [_plain(t) for t in toks]
+    for i in range(len(toks)):
+        if not toks[i].isalpha() or (i and plain[i - 1] in ("phuong", "quan", "huyen", "p", "q", "tp")):
+            continue
+        for n in range(min(5, len(toks) - i), 1, -1):
+            part = toks[i:i + n]
+            if not all(p.isalpha() for p in part) or plain[i] in NOT_STREET:
+                continue
+            got = spell(" ".join(p[:1].upper() + p[1:].lower() for p in part))
+            # "Căn nhà Tân Phú": tên quận, không phải đường; "12 Tân Phú" có số đứng trước thì nhận
+            quan = _plain(got) in {_plain(d) for d in DISTRICTS} and not (i and re.match(r"\d", toks[i - 1]))
+            if known(got) and not quan:
+                return got
+    for i in range(1, len(toks)):
+        run = []
+        for t in toks[i:i + 4]:
+            if not t.isalpha() or not t[0].isupper() or _plain(t) in NOT_STREET:
+                break
+            run.append(t)
+        if len(run) >= 2 and re.fullmatch(r"\d[\w./-]*", toks[i - 1]):
+            return " ".join(run)
+    return None
+
+
+def pick_spoken(highlights, log=None):
+    """Tin đăng không có tên đường: chọn 1 tên trong lời nói để đưa lên ảnh bìa / bản đồ. Tên không có trong danh sách
+    đường TP.HCM thì bỏ (thà để phường, quận còn hơn ghi sai). Nhắc nhiều đường ngang nhau
+    ("ra Nguyễn Sơn, qua Đỗ Đức Dục") thì không đoán."""
+    sts = [h for h in highlights if h["kind"] == "street"]
+    if not sts or any(h.get("src") == "info" for h in sts) or not _data():
+        return highlights
+    ok = []
+    for h in sts:
+        ws = re.sub(r"^(Đường|Phố)\s+", "", h["text"]).split()
+        while len(ws) > 1 and not ws[-1][0].isupper():      # "Nguyễn Sơn đó" -> "Nguyễn Sơn"
+            ws.pop()
+        if known(" ".join(ws)):
+            ok.append((dict(h, text="Đường " + " ".join(ws)), " ".join(ws)))
+    dem = sorted(((sum(b == x for _, b in ok), x) for x in {b for _, b in ok}), reverse=True)
+    best = dem[0][1] if dem and (len(dem) == 1 or dem[0][0] > dem[1][0]) else None
+    if log:
+        log(f"Tên đường trên ảnh bìa lấy theo lời nói: {best}" if best else
+            "CẢNH BÁO: không chắc căn nhà ở đường nào, ảnh bìa chỉ ghi phường / quận (ghi tên đường vào tên thư mục Drive là chắc nhất)")
+    out = [h for h in highlights if h["kind"] != "street"] + [h for h, b in ok if b == best]
+    return sorted(out, key=lambda h: h.get("t") or 0.0)
