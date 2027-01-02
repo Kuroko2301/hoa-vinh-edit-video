@@ -2787,6 +2787,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     v = pi["video"] or {}
     log(f"Thành phẩm: {v.get('w')}x{v.get('h')}, {pi['duration']:.1f}s, "
         f"{os.path.getsize(out) / 1e6:.1f} MB")
+    log("Chuẩn xuất: " + " | ".join(run(["ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_name,pix_fmt,color_space,color_transfer,color_primaries,avg_frame_rate,bit_rate",
+        "-of", "csv=p=0", out]).split()))
     if a.get("target_lufs") is not None:
         macdinh.report(out, log)
     with open(os.path.join(workdir, "transcript.txt"), "w", encoding="utf-8") as f:
