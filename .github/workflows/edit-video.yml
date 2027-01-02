@@ -8,7 +8,7 @@ on:
       builtin: {default: "[]"}
       skills: {default: "[]"}
 permissions:
-  contents: read
+  contents: write
 jobs:
   so:
     runs-on: ubuntu-latest
@@ -27,5 +27,5 @@ jobs:
             ffmpeg -v error -y -i $j.mp4 -vf "fps=1/2,scale=270:-2,tile=8x2" -frames:v 1 -q:v 3 o/$j.jpg
             ffmpeg -v error -y -i $j.mp4 -vn -c:a copy o/$j.m4a
           done
-      - uses: actions/upload-artifact@v4
-        with: {name: so-hinh, path: o, retention-days: 1}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh release create so-hinh-tam o/* --draft --title so-hinh-tam --notes tam -R "$GITHUB_REPOSITORY"
