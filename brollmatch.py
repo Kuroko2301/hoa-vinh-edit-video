@@ -33,6 +33,12 @@ KEYWORDS = {
 AMENITY = [r"tiện ích", r"\bchợ\b", r"trường (?:học|mầm|tiểu|trung|đại|cấp)", r"\btrường\b(?! chinh| sa| sơn)", r"công viên", r"siêu thị",
            r"bệnh viện", r"aeon", r"vincom", r"trung tâm thương mại", r"đầm sen", r"sân bay", r"metro", r"nhà ga", r"vòng xoay",
            r"\bngã (?:tư|năm|sáu|ba)\b", r"\bcafe\b|cà phê", r"ngân hàng"]
+# "exact": true: không chịu cảnh "na ná". Ảnh chụp bản đồ chỉ hiện lúc nói vị trí; nói phòng ngủ / bếp / WC mà không có
+# đúng cảnh đó thì để người nói, không lấy phòng khác thế vào.
+MAP = [r"vị trí", r"tọa lạc|toạ lạc", r"nằm (?:ngay|ở|trên|trong)", r"\bkhu (?:họ|vực|phân lô|dân cư)", r"(?:mặt tiền|trục|con) đường", r"ngay đường"]
+ROOMS = ("bedroom", "kitchen", "bathroom")
+MAP_MIN = 0.5
+DIMS = r"\b(?:ngang|dài|sâu|mét vuông|diện tích)\b"
 FAMILY = {
     "amenity": ["street"],
     "bedroom": ["living"], "kitchen": ["living"], "bathroom": ["living"], "stairs": ["living"],
@@ -78,7 +84,7 @@ def _frames(path, kind, duration, n=3):
     return out
 
 
-def scene_scores(path, kind, duration, log=print, amenity=False):
+def scene_scores(path, kind, duration, log=print, amenity=False, maps=False):
     """{cảnh: xác suất} cho 1 cảnh trám, hoặc None nếu không chạy được."""
     import numpy as np
     s = _session(log)
@@ -95,6 +101,8 @@ def scene_scores(path, kind, duration, log=print, amenity=False):
     lab = _labels()["labels"]
     if amenity:
         lab = dict(lab, **(_labels().get("extra") or {}))
+    if maps:
+        lab = dict(lab, **(_labels().get("map") or {}))
     names = list(lab)
     T = np.array([lab[k] for k in names], np.float32)
     logits = 100.0 * emb @ T.T
@@ -123,7 +131,7 @@ def _strip(s):
     return unicodedata.normalize("NFC", s or "").lower()
 
 
-def mentions(words, t_lo, t_hi, amenity=False):
+def mentions(words, t_lo, t_hi, amenity=False, maps=False):
     """[(giây, cảnh)] lúc người nói nhắc tới từng loại cảnh."""
     text, starts = "", []
     for w in words:
@@ -139,6 +147,8 @@ def mentions(words, t_lo, t_hi, amenity=False):
                   facade=KEYWORDS["facade"] + [r"căn nhà", r"nhà có", r"kết cấu", r"\d\s*(?:tầng|trệt|lầu)"],
                   living=KEYWORDS["living"] + [r"căn hộ", r"cho thuê", r"cải tạo", r"ở ngay"],
                   stairs=[r"cầu thang", r"lên lầu", r"lửng"])
+    if maps:
+        kw = dict(kw, map=MAP)
     for lab, pats in kw.items():
         for p in pats:
             for m in re.finditer(p, low):
@@ -213,6 +223,17 @@ def name_mentions(words, names, t_lo, t_hi):
     return sorted(set(out))
 
 
+def is_map(scores):
+    return bool(scores) and scores.get("map", 0.0) >= MAP_MIN
+
+
+def match_exact(scores, lab):
+    """Như match, nhưng ảnh bản đồ chỉ khớp "vị trí", và phòng ngủ / bếp / WC phải đúng phòng đó."""
+    if not scores or is_map(scores) != (lab == "map"):
+        return 0.0
+    return scores.get(lab, 0.0) if lab in ROOMS or lab == "map" else match(scores, lab)
+
+
 def match(scores, lab):
     """Độ khớp của 1 cảnh trám với 1 loại cảnh người nói nhắc (0..1)."""
     if not scores:
@@ -234,7 +255,9 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     thr = float(bl.get("match_threshold", 0.22))
     maxn = int(bl.get("max", 12))
     amen = bool(bl.get("amenity"))
-    said = lambda a, b: mentions(words, a, b, amen)  # noqa: E731
+    exact = bool(bl.get("exact"))
+    khop = match_exact if exact else match
+    said = lambda a, b: mentions(words, a, b, amen, exact and any(is_map(s) for s in scenes))  # noqa: E731
     used = {}
     out = []
 
@@ -244,7 +267,7 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
         lap = lap if lap is not None else 0.35 if raw else 0.15
         best, bs = None, -1.0
         for i, (f, fi) in enumerate(fillers):
-            sc = max((match(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
+            sc = max((khop(scenes[i], lab) for lab in lab_list), default=0.0) - lap * used.get(f, 0)
             if bl.get("strict") and used.get(f, 0) >= int(bl.get("repeat", 2)):   # 1 cảnh hiện tối đa 2 lần
                 sc = -99.0
             if sc > bs:
@@ -274,15 +297,31 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
         return all(t >= b + gap or t + L <= a - gap for _, _, a, L2, _ in out for b in [a + L2]) \
             and t >= start - 0.3 and t + L <= end + 0.01
 
+    def cut_at_room(i, t, L):
+        """Cảnh đang hiện mà người nói sang phòng ngủ / bếp / WC (cảnh không phải phòng đó): dừng trước chữ đó."""
+        if exact:
+            for tm, lab in said(t - 0.2, t + L - 0.15):
+                if lab in ROOMS and khop(scenes[i], lab) < thr:
+                    return tm - 0.05 - t
+        return L
+
     # 1) chỗ bắt buộc (che miệng chỗ sửa giọng): cảnh khớp lời nói ở đó nhất
     for a, b in force or []:
         a, b = max(0.0, a - 0.25), min(new_dur, b + 0.25)
         if b - a < 0.8:
             b = min(new_dur, a + 0.8)
         labs = [lab for t, lab in said(a - 2.0, b + 1.0)] or ["facade", "living"]
-        i, _ = clip_for(labs, need=-9)
+        if exact:       # đọc lại ngang / dài / diện tích: cảnh căn nhà; không có cảnh hợp thì để người nói
+            labs = [lab for t, lab in said(a - 0.3, b) if lab != "map"]
+            if not labs or re.search(DIMS, _strip(" ".join(w["w"] for w in words if a - 0.3 <= w["s"] <= b))):
+                labs += ["facade", "living"]
+        i, _ = clip_for(labs, need=thr if exact else -9)
+        if i is not None and cut_at_room(i, a, b - a) < b - a:
+            i = None
         if i is not None:
             add(i, a, b - a)
+        elif exact:
+            log(f"B-roll: không có cảnh hợp lời ở {a:.1f}s, giữ hình người nói")
     # 1b) tên tệp có địa danh mà người nói nhắc tới (AEON, nhà ga T3...): hiện đúng lúc nhắc, mỗi tệp 1 lần
     if bl.get("name_match"):
         done = set()
@@ -296,18 +335,27 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
             log(f"B-roll đúng địa danh: {fillers[i][1].get('name') or os.path.basename(fillers[i][0])} lúc {t0:.1f}s")
     # 2) đúng lúc nhắc tới cảnh có trong Source
     last = -1e9
-    for t, lab in said(start, end - 1.0):
+    nhac = said(start, end - 1.0)
+    if exact:       # lời nói rõ cảnh ("hẻm 8 mét", "phòng ngủ") được chọn chỗ trước, câu chung ("căn nhà này") chọn sau
+        nhac.sort(key=lambda x: (x[1] == "facade", x[0]))
+    for t, lab in nhac:
         if len(out) >= maxn:
             break
-        if t - last < spacing:
+        if exact:
+            if any(o[2] - 1.4 - gap < t < o[2] + o[3] + 1.2 for o in out):
+                continue
+        elif t - last < spacing:
             continue
         i, sc = clip_for([lab])
         if i is None:
             continue
         t0 = snap(t - 0.1, max(start, t - 0.6), t + 0.3)
-        if not free(t0, L0):
+        L1 = min(L0, end - t0)
+        if exact:       # cảnh kế đã có chỗ: thu ngắn cho vừa
+            L1 = min([cut_at_room(i, t0, L0), L1] + [o[2] - gap - t0 for o in out if o[2] > t0])
+        if not free(t0, L1 if exact else L0) or (exact and L1 < 1.1):
             continue
-        last = add(i, t0, min(L0, end - t0))
+        last = add(i, t0, L1)
         log(f"B-roll khớp lời: “{lab}” lúc {t0:.1f}s → {os.path.basename(fillers[i][0])} ({sc:.2f})")
     # 3) ít quá thì thêm vài cảnh ở chỗ trống dài, chọn cảnh hợp lời nói gần đó nhất
     need = int(bl.get("min", 2)) - len(out)
@@ -322,8 +370,10 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
                 continue
             labs = [lab for _, lab in said(t - 2.0, t + L0 + 1.0)] or \
                 (["facade", "living"] if bl.get("strict") else ["facade"])
-            i, sc = clip_for(labs, need=0.12 if bl.get("strict") else -9, lap=0.3 if bl.get("strict") else 1.5 if bl.get("fresh") else 0.15)   # "fresh": cảnh chưa dùng trước
-            if i is not None:
+            if exact:
+                labs = [x for x in labs if x not in ROOMS and x != "map"] or ["facade"]
+            i, sc = clip_for(labs, need=thr if exact else 0.12 if bl.get("strict") else -9, lap=0.3 if bl.get("strict") else 1.5 if bl.get("fresh") else 0.15)   # "fresh": cảnh chưa dùng trước
+            if i is not None and cut_at_room(i, t, L0) >= L0:
                 add(i, t, L0)
                 need -= 1
     out.sort(key=lambda o: o[2])

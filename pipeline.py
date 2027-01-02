@@ -2304,7 +2304,7 @@ def stage_broll(workdir, log):
                     try:
                         import brollmatch
                         scenes = [brollmatch.scene_scores(f, fi["kind"], fi.get("duration") or 0.0, log,
-                                                          bool(bl.get("amenity")))
+                                                          bool(bl.get("amenity")), bool(bl.get("exact")))
                                   for f, fi in fillers]
                         if bl.get("name_match") == "auto":
                             scenes = [brollmatch.name_scene(fi.get("name") or f, sc) for (f, fi), sc in zip(fillers, scenes)]
