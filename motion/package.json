@@ -4,7 +4,7 @@
   "description": "Chuyển cảnh (gl-transitions, MIT) và thẻ chữ động (HyperFrames, Apache-2.0) cho Edit Video",
   "dependencies": {
     "gl-transitions": "3.9.0",
-    "hyperframes": "0.10.74",
-    "puppeteer-core": "25.19.0"
+    "hyperframes": "0.10.87",
+    "puppeteer-core": "26.3.0"
   }
 }
