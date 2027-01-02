@@ -90,7 +90,7 @@ Hai skill Môi Giới Duy (theo 15 video mẫu 31/12): `skills/moi-gioi-duy-self
 Skill Chị Hằng – Nhà Chính Chủ (theo 8 video mẫu 31/12): `skills/chi-hang-nha-chinh-chu.zip`. Giá viết "T" thay "Tỷ", không hiện mã số căn, không sửa giọng (`voice_fix` tắt).
 Skill Anh Cường – Thẻ xanh vàng (theo 8 video mẫu 31/12, bám kiểu của 5 video tháng 12): `skills/anh-cuong-the-xanh-vang.zip`. Không form cuối, không logo, không sửa giọng (`voice_fix` tắt).
 
-Skill Trâm Nhà Đẹp (theo 8 video mẫu 01/01/2027): `skills/tram-nha-dep-the-cam.zip` (thẻ động) và `skills/tram-nha-dep-chu-vang.zip` (chữ vàng, giá ghi "Đồng"). Không form cuối, không sửa giọng (`voice_fix` tắt).
+Skill Trâm Nhà Đẹp: `skills/tram-nha-dep-chu-vang.zip` là bản dùng chính (từ 02/01/2027 theo góp ý chị Trâm: thẻ động màu vàng như mẫu Diệp Minh Châu, luôn có hình khuôn đất khi biết ngang × dài, chữ lấy từ tin đăng). `skills/tram-nha-dep-the-cam.zip`: cùng kiểu, màu cam hoặc vàng tự đổi. Không form cuối, không sửa giọng (`voice_fix` tắt).
 
 ## Chính tả tên đường (tự chạy cho mọi skill)
 `duong.py` đối chiếu tên đường AI nghe được và tên đọc từ ảnh tin đăng với `assets/duong_hcm.json` (đường TP.HCM theo quận),
@@ -107,6 +107,8 @@ Tắt phần kéo đều: `"audio": {"level": false}`.
 - Giá mới: tên thư mục Drive ghi "Giá mới 5.9 ..." thì thắng giá trong ảnh app. Sửa giọng (`voice_fix`) đọc lại giá, và cả đơn giá "78 triệu 1 mét vuông" nếu đơn giá đó tính theo giá cũ.
 - `grade.preset: "trong_sang"`: màu trong, tươi, trắng sạch. Thẻ bản đồ Môi Giới Duy chỉ hiện khi tìm đúng đường trong đúng quận.
 - Form cuối 2 skill Môi Giới Duy (`formduy.py`): `form.look: "diem_manh"` ghi 2 điểm mạnh nhất của căn nhà (ô tô ngủ trong nhà, mặt tiền, tặng nội thất, ngang lớn, hẻm ô tô, nở hậu...), chỉ lấy điều có trong tin đăng hoặc lời nói. `form.theme`: `"do"` (Selfie) / `"xanh"` (Toàn thân). `form.photo`: `"nguoi"` (khung hình thấy rõ mặt người nói) / `"nha"`. Bỏ `look` thì về form cũ. Hiện từ câu `form.trigger` ("hãy để lại"...) tới hết video.
+- `cut.restarts` cũng bỏ cả đoạn nói hỏng rồi nói lại từ đầu dù chữ có khác (`speechfix.again`): hai lần mở đầu giống nhau từ 5 chữ, đoạn sau có đủ ý và con số của đoạn trước.
+- `broll.keywords`: thêm cụm từ khớp cảnh trám riêng cho skill, ví dụ `{"alley": ["khu vực này"]}`.
 - `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.
 - `cut.tails`: bớt câu đệm cuối câu lặp lại "đó quý anh chị ha" (giữ lần đầu, lần cuối, cứ 3 lần giữ 1).
 - `cut.keep`: chừa bao nhiêu giây ở mỗi đầu chỗ nghỉ (mặc định 0.1). `broll.repeat`: mỗi cảnh trám hiện tối đa mấy lần (mặc định 2, cần `strict`).
