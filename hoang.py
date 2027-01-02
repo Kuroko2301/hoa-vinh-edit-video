@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 N = hi.NUM
 RED, WHITE, BLACK = (226, 27, 52, 255), (255, 255, 255, 255), (12, 12, 12, 255)
 LEFT, RIGHT, RIGHT_LOW = 40, 1000, 920       # dưới RAIL là cột nút thả tim / bình luận của TikTok
-RAIL, MIN_TOP, LOW = 1000, 170, 1245        # trên MIN_TOP là thanh tìm kiếm, dưới LOW là phụ đề
+RAIL, MIN_TOP, LOW = 1000, 148, 1245        # trên MIN_TOP là thanh tìm kiếm, dưới LOW là phụ đề
 SIZE, SIZE_MIN, GON, MAX_LINES = 82, 56, 60, 5     # GON: dòng nào ở cỡ này vẫn tràn thì viết gọn lại
 SS = 3
 
@@ -105,8 +105,8 @@ def _co(pat, low):
                for m in re.finditer(pat, low))
 
 
-def dong_chu(words, highlights, tin, cfg):
-    """Các dòng tiêu đề; mỗi dòng là danh sách cách viết từ đủ tới gọn (dòng dài quá thì lấy cách gọn hơn)."""
+def dong_chu(words, highlights, tin, cfg, gon=False):
+    """Các dòng tiêu đề (gon: tối đa 4 dòng, gộp số tầng vào dòng DT để chữ to hơn khi mặt đứng gần khung); mỗi dòng là danh sách cách viết từ đủ tới gọn (dòng dài quá thì lấy cách gọn hơn)."""
     t = cfg["title"]
     if t.get("lines"):
         return [[str(x).upper()] for x in t["lines"]]
@@ -176,13 +176,19 @@ def dong_chu(words, highlights, tin, cfg):
         hook = [land]
     cong = next((x for p, x in DIEM_CONG if _co(p, noi) or _co(p, tin1)), "")
 
+    if gon:
+        if dims and tang:
+            dt, tang = [f"DT: {dims} - {tang}"], ""
+        pn = ""
+        if vi_tri and not gia_o_hook:
+            hook = []
     cuoi = [x for x in (tang, pn if gia_o_hook else gia) if x]
     if not gia_o_hook and not tang and pn:
         cuoi = [x for x in (pn, gia) if x]
     rows = [hook, vi_tri, noi_o, dt, [" - ".join(cuoi)] if cuoi else []]
     rows = [r for r in rows if r]
-    limit = int(t.get("max_lines", MAX_LINES))
-    if len(rows) < limit:       # còn chỗ: thêm tiện ích hoặc điểm cộng có thật
+    limit = 4 if gon else int(t.get("max_lines", MAX_LINES))
+    if len(rows) < limit and not gon:       # còn chỗ: thêm tiện ích hoặc điểm cộng có thật
         them = land if land and [land] != hook else cong
         if them:
             rows.insert(-1 if cuoi and not gia_o_hook else len(rows), [them])
@@ -297,11 +303,20 @@ def cho_dat(n, size, band, top):
         return top, size
     a, b = band[0] - 16, band[1] + 30
     for s in range(size, SIZE_MIN - 1, -2):
-        h = Khung(n, s).h
+        h = Khung(n, s).h - Khung(n, s).duoi       # đuôi nhọn nằm sát mép trái, không tính
         y = macdinh.free_y(band, h, MIN_TOP, LOW, top)
         if y + h <= a or y >= b:
             return y, s
     return macdinh.free_y(band, Khung(n, SIZE_MIN).h, MIN_TOP, LOW, top), SIZE_MIN
+
+
+def mat(faces, t1, phu):
+    """(giữa phần tóc, cằm) trong lúc tiêu đề hiện; bỏ 10% khung người nói nhún cao nhất / dò mặt lệch."""
+    fs = [f for t, f in faces if f and t <= t1 and not any(a <= t <= b for a, b in phu)]
+    if not fs:
+        return None
+    tops, cams, n = sorted(f[1] - 0.12 * f[3] for f in fs), sorted(f[1] + f[3] for f in fs), len(fs) // 10
+    return tops[n], cams[-1 - n]
 
 
 def plan(S, cfg, highlights, base, tmp, log):
@@ -314,13 +329,22 @@ def plan(S, cfg, highlights, base, tmp, log):
         return []
     tend = max(0.8, min(float(t.get("duration", 6)), S["new_dur"] - 0.5))
     phu = [(o[2], o[2] + o[3]) for o in S.get("overlays") or []]
-    band = macdinh.face_band(macdinh.main_faces(base, log), 0.0, tend, phu)
+    band = mat(macdinh.main_faces(base, log), tend, phu)
     top = int(t.get("top", 260))
-    for right in (RIGHT, RIGHT_LOW):
-        lines, size = xep(rows, cfg, right)
-        y, size = cho_dat(len(lines), size, band, top)
-        if y + Khung(len(lines), size).h <= RAIL:
-            break
+
+    def thu(rows):
+        for right in (RIGHT, RIGHT_LOW):
+            lines, size = xep(rows, cfg, right)
+            y, size = cho_dat(len(lines), size, band, top)
+            if y + Khung(len(lines), size).h <= RAIL:
+                break
+        return lines, size, y
+
+    lines, size, y = thu(rows)
+    if size < GON + 2 and len(lines) > 4 and not t.get("lines"):     # mặt chiếm chỗ làm chữ nhỏ: bớt dòng cho chữ to
+        it = thu(dong_chu(S["new_words"], highlights, S.get("listing"), cfg, True))
+        if it[1] > size:
+            lines, size, y = it
     k = Khung(len(lines), size)
     png = os.path.join(tmp, "hoang_bang.png")
     ve_bang(k, png)
