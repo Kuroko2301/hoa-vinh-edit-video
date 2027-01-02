@@ -333,7 +333,7 @@ def restarts(words, max_words=18):
     return out
 
 
-def again(words, min_same=5, span=15.0):
+def again(words, min_same=5, span=15.0, log=None):
     """Nói hỏng cả đoạn rồi nói lại từ đầu, chữ có khác đi: "Một số còn lại thì anh chị sẽ thích nhà, mua nhà cũ... tự tay.
     Một số còn lại thì anh chị sẽ thích nhà cấp 4..." -> bỏ cả đoạn đầu. Trả về như find_retakes.
     Con số ở đoạn đầu mà đoạn sau không nhắc lại thì giữ."""
@@ -369,10 +369,15 @@ def again(words, min_same=5, span=15.0):
         n = 0
         while n < min(len(x), len(z)) and x[n] == z[n]:
             n += 1
+        if n < 3 or n == len(x) or len(x) > 12 or len(z) <= n or a in mat or any(re.search(r"\d", t) for t in x):
+            continue
         mo = [w for w in words[a:b] if w.get("p", 1) < 0.3 and _core(w["w"]) not in DEM | {"ở", "sẽ", "trong"}]
-        if n >= 3 and not het and n < len(x) <= 12 and len(z) > n and a not in mat and mo \
-                and not any(re.search(r"\d", t) for t in x):
+        # "cũng không rất là...": không ai nói vậy, chỉ có khi đang nói hỏng
+        sai = re.search(r"không rất|rất (là )?(không|cũng|thì)\b", " ".join(tok[a:b]))
+        if sai or (mo and not het):
             out.append((words[a]["s"], words[a2]["s"], a, a2))
+        elif log:
+            log("Nghi nói hỏng nhưng giữ lại: " + " ".join("%s/%.2f" % (w["w"], w.get("p", 1)) for w in words[a:b]))
     return sorted(out)
 
 

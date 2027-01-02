@@ -1003,7 +1003,7 @@ def plan_cuts(words, total, cfg, log, snap=None):
                     " ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in rt))
                 kept = [w for k, w in enumerate(kept) if k not in drop_idx]
         for key, fn, name in (("restarts", speechfix.again, "đoạn nói hỏng, nói lại từ đầu"), ("repeats", speechfix.repeats, "câu nói lặp"), ("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
-            hit = fn(kept) if c.get(key, key == "repeats" and c.get("restarts")) else []
+            hit = (fn(kept, log=log) if fn is speechfix.again else fn(kept)) if c.get(key, key == "repeats" and c.get("restarts")) else []
             if hit:
                 log(f"Cắt {name}: " + " | ".join(" ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in hit))
                 near = snap or (lambda t: t)
