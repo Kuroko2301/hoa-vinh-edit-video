@@ -31,7 +31,7 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 
 Kiểu **`hieu_thich_nha`** (đặt ở `subtitles.style` và `title.style`, file `hieuthichnha.py`): tiêu đề ĐƯỜNG – QUẬN / kích thước / `4.x Ty`,
 chữ nhấn 1–3 dòng hiện từng từ theo lời nói (vàng: số, giá, điểm mạnh; trắng: địa danh, công năng), tự né mặt, canh giữa ở `x` 475 rộng `max_w` 690
-để chừa cột nút TikTok. `brand`: tên thương hiệu người nói xưng ở cuối. `sfx`: `gia` (nói giá), `so` (sổ hồng / xem nhà), `ten` (xưng tên).
+để chừa cột nút TikTok. `brand`: tên thương hiệu người nói xưng ở cuối. Skill Hiếu Thích Nhà luôn tắt `voice_fix`: Di muốn giữ nguyên giọng anh Hiếu nói "đồng" (02/01/2027). `sfx`: `gia` (nói giá), `so` (sổ hồng / xem nhà), `ten` (xưng tên).
 `broll.name_match`: tệp cảnh trám đặt tên theo địa danh (`aeon.mp4`, `nha ga t3.mp4`, `cho tan huong.mp4`) thì hiện đúng lúc nói tới nơi đó.
 Form cuối `form.style: "hieu_thich_nha"`: bảng xanh viền vàng, trái là số giá (`3.8`, `4.X` khi chỉ nói "4 tỷ mấy", LIÊN HỆ khi không biết giá), phải là TÊN ĐƯỜNG và QUẬN,
 tự điền từ tin đăng / lời nói; hiện từ câu trong `form.trigger`, `y` mặc định 924 và tự né mặt, `slide` là số giây lướt từ trái vào.

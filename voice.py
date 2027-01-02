@@ -231,6 +231,9 @@ def find_fixes(words, F, vcfg):
         if sp["kind"] == "price" and len(sp["vals"]) == 1 and int(sp["vals"][0]) == int(t) \
                 and float(sp["vals"][0]).is_integer():
             continue
+        # "gửi ngân hàng 2 tỷ" với nhà 4.55 tỷ: đang nói số tiền khác, không phải giá bán
+        if sp["kind"] == "price" and all(not 0.5 <= float(v) / float(t) <= 2 for v in sp["vals"]):
+            continue
         # lệch quá xa (16 m2 với nhà 49 m2): đang nói thứ khác, không phải nói sai diện tích nhà
         if sp["kind"] == "area" and not 0.5 <= float(sp["vals"][0]) / float(t) <= 2:
             continue

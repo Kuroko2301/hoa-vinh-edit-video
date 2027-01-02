@@ -62,7 +62,7 @@ COMMON_FIXES = [
     (r"(anh chị|tiện|nhà) (?:xe|xê|xay) mới", r"\1 xây mới"), (r"điều điểm cộng", "điểm cộng"),
     (r"mặt tiền đương", "mặt tiền đường"), (r"chủ (?:trang|tràng) (\d+(?:[.,]\d+)?)", r"chủ chào \1"),
     # căn Dương Văn Dương 02/01/2027
-    (r"(?:bàn|bằng|bang) công", "ban công"), (r"(?:kích|kết|kít) (?:cấu|cứu) tốt", "kết cấu tốt"), (r"sát (?:còi|gòi|cò|coi) (?:dầu|đầu)", "sát Gò Dầu"),
+    (r"(?:bàn|bằng|bang) công", "ban công"), (r"(?:kích|kết|kít) (?:cấu|cứu) tốt", "kết cấu tốt"), (r"(?:kích|tích|kít) cấu", "kết cấu"), (r"sát (?:còi|gòi|cò|coi) (?:dầu|đầu)", "sát Gò Dầu"),
     (r"(\d+(?:[.,]\d+)?) ?m như công nhận", r"\1 mét vuông công nhận"), (r"dài bao là", "dài vào là"),
     (r"bất đồng (?:xã|sả|sảng)", "bất động sản"), (r"có (?:những|nhẫn|nhẩn) ký gửi", "có nhận ký gửi"),
     # căn Lê Cao Lãng, anh Hoàng góp ý 02/01/2027 (khu họ Lê: các đường Lê ... ở Tân Phú)
