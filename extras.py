@@ -359,12 +359,78 @@ def _heads(img):
     return [(x - 0.4 * w, y - 0.8 * h, x + 1.4 * w, y + h) for x, y, w, h in (f(img) if f else []) if w >= 0.08 * W]
 
 
-def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blue=False):
+def _noi_o(x0, y0, x1, y1, W, H, pad, kind):
+    """Nới ô sát chữ ra một chút để che mất luôn viền bảng. Nới theo chiều cao chữ (không theo chiều ngang:
+    chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)."""
+    bw, bh = x1 - x0, y1 - y0
+    k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
+    px = bh * (0.5 + k) + min(bw, 4 * bh) * pad * 0.5 + 8
+    py = bh * k + 8
+    return [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py))]
+
+
+def _so_cut(items, W, H, min_conf=0.45):
+    """Chữ số bị mép trái / phải khung cắt ngang ("94" chỉ còn "9"): quá ít số nên classify_text bỏ qua.
+    Trả [(ô sát chữ, số, "phai" | "trai")]; có che hay không thì _che_mep quyết."""
+    out = []
+    for (x0, y0, x1, y1), txt, conf in items:
+        d = re.sub(r"[\s/.\-]", "", txt or "")
+        if conf < min_conf or not re.fullmatch(r"\d", d) or not 14 <= y1 - y0 <= 0.1 * H:
+            continue
+        if x1 >= W - 4:
+            out.append(((x0, y0, W, y1), d, "phai"))
+        elif x0 <= 4:
+            out.append(((0, y0, x1, y1), d, "trai"))
+    return out
+
+
+def _che_mep(nhip, step, n, cuts, pad, W, H):
+    """Che phần số nhà còn sót ở mép khung (căn Lê Cao Lãng 02/01/2027: "94" trôi ra mép phải còn "9").
+    Chỉ che khi chính video đó đã đọc được số nhà đủ (ít nhất 2 nhịp) bắt đầu / kết thúc bằng chữ số này và
+    cao gần bằng. nhip = [(khung, các ô dò được, các số bị cắt)]. Trả {khung: [ô]}."""
+    du = {}
+    for _, bs, _ in nhip:
+        for so, h in {(re.sub(r"\D", "", b[4]), round(b[6][3] - b[6][1])) for b in bs if b[5] == "house"}:
+            if len(so) >= 2:
+                du.setdefault(so, []).append(h)
+    du = {so: hs for so, hs in du.items() if len(hs) >= 2}
+    ra = {}
+    for k, (i, _, cut) in enumerate(nhip):
+        for (x0, y0, x1, y1), d, ben in cut:
+            h = y1 - y0
+            if not any((so.startswith(d) if ben == "phai" else so.endswith(d)) and 0.5 * min(hs) <= h <= 2 * max(hs)
+                       for so, hs in du.items()):
+                continue
+            o = _noi_o(x0, y0, x1, y1, W, H, pad, "house")
+            ra.setdefault(i, []).append(o)
+            # tới nhịp dò kề bên: số trôi dần nên lấy ô trùm cả 2 chỗ; nhịp kề không thấy thì giữ nguyên ô
+            for kk, buoc in ((k - 1, -1), (k + 1, 1)):
+                toi = nhip[kk][0] if 0 <= kk < len(nhip) else (n if buoc > 0 else -1)
+                o2 = list(o)
+                if 0 <= kk < len(nhip):
+                    for b in [_noi_o(*c[0], W, H, pad, "house") for c in nhip[kk][2] if c[2] == ben] + \
+                            [b for b in nhip[kk][1] if b[5] == "house"]:
+                        if abs(b[1] - o[1]) < 1.5 * h and (b[2] >= W - 3 * h if ben == "phai" else b[0] <= 3 * h):
+                            o2 = [min(o2[0], b[0]), min(o2[1], b[1]), max(o2[2], b[2]), max(o2[3], b[3])]
+                j = i
+                for _ in range(step):
+                    if (j + 1 if buoc > 0 else j) in cuts:      # qua cảnh khác thì thôi
+                        break
+                    j += buoc
+                    if j == toi or not 0 <= j < n:
+                        break
+                    ra.setdefault(j, []).append(o2)
+    return ra
+
+
+def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blue=False, cut=None):
     """Dò vùng chữ số trên 1 khung hình (chia ô nhỏ cho OCR nhìn rõ chữ nhỏ).
-    Trả về [x0, y0, x1, y1, chữ, loại]."""
+    Trả về [x0, y0, x1, y1, chữ, loại]. `cut`: list nhận thêm các chữ số bị mép khung cắt ngang (_so_cut)."""
     H, W = img_bgr.shape[:2]
     out = []
     items = _ocr_items(img_bgr, fine)
+    if cut is not None:
+        cut += _so_cut(items, W, H, min_conf)
     memo = []
 
     def heads():
@@ -376,7 +442,7 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blu
         kind = classify_text(txt, min_digits) if conf >= min_conf else ""
         if not kind:
             continue
-        bw, bh = x1 - x0, y1 - y0
+        bh = y1 - y0
         if kind != "phone" and _pattern_like(txt, bh, y1, H, kind):
             continue
         if kind != "phone" and _not_private(txt, (x0, y0, x1, y1), items, heads):
@@ -387,13 +453,7 @@ def detect_boxes(img_bgr, min_digits=2, pad=0.35, min_conf=0.45, fine=False, blu
             continue
         if conf < 0.8 and not _reread(img_bgr, (x0, y0, x1, y1), txt, heads):
             continue
-        # che rộng hơn chữ một chút để mất luôn viền bảng; nới theo chiều cao chữ (không theo chiều
-        # ngang: chữ dài như biển số xe mà nới theo bề ngang thì ô mờ tràn sang người đứng cạnh)
-        k = pad * (1.6 if kind in ("plate", "phone") else 1.0)
-        px = bh * (0.5 + k) + min(bw, 4 * bh) * pad * 0.5 + 8
-        py = bh * k + 8
-        box = [max(0, int(x0 - px)), max(0, int(y0 - py)), min(W, int(x1 + px)), min(H, int(y1 + py)), txt, kind,
-               (float(x0), float(y0), float(x1), float(y1))]
+        box = _noi_o(x0, y0, x1, y1, W, H, pad, kind) + [txt, kind, (float(x0), float(y0), float(x1), float(y1))]
         # bỏ chỗ trùng giữa các ô chồng mép (giữ khung lớn hơn)
         dup = next((o for o in out if _iou(box, o) > 0.3 or _inside(box, o) or _inside(o, box)), None)
         if dup is None:
@@ -661,6 +721,8 @@ def mask_video(src, dst, mcfg, fps, log):
     extra = -1
     fresh = True         # vừa sang cảnh mới: nhịp dò tới soi kỹ luôn, không đợi tới lượt
 
+    nhip = []            # (khung, các ô dò được, số bị mép cắt) ở từng nhịp, cho _che_mep
+
     def put(i, b):
         per.setdefault(i, []).append(b)
 
@@ -729,8 +791,10 @@ def mask_video(src, dst, mcfg, fps, log):
         thumb = th
         # dò thêm ngay sau chỗ cắt cảnh: lúc đó hình thường nét, tới nhịp chẵn thì máy có khi đã lia mờ
         if n % step == 0 or n == extra:
-            bs = detect_boxes(img, min_digits, pad, fine=fine_every > 0 and (fresh or (n // step) % fine_every == 0),
+            cut = []
+            bs = detect_boxes(img, min_digits, pad, cut=cut, fine=fine_every > 0 and (fresh or (n // step) % fine_every == 0),
                               blue=bool(mcfg.get("blue_plate", mcfg.get("fine_every"))))
+            nhip.append((n, list(bs), cut))
             found += len(bs)
             texts.update(b[4] for b in bs)
             fresh = False
@@ -746,6 +810,11 @@ def mask_video(src, dst, mcfg, fps, log):
         n += 1
     dec.wait()
     span(prev, None, buf)
+    mep = _che_mep(nhip, step, n, cuts, pad, W, H)
+    for i, them in mep.items():
+        per.setdefault(i, []).extend(them)
+    if mep:
+        log(f"Che số: số nhà bị cắt ở mép khung, che thêm {len(mep) / float(fps):.1f}s")
     has_manual = bool(mcfg.get("boxes"))
     if not found and not has_manual:
         return 0
