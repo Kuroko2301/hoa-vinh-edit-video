@@ -103,6 +103,9 @@ Tắt phần kéo đều: `"audio": {"level": false}`.
 ## Cắt sát hơn (chỉ bật khi skill khai báo)
 - `cut.repeats`: bỏ câu nói lặp số liệu (2 câu liền nhau cùng ngang x dài), câu "Nếu..." bỏ lửng, cụm 4 chữ trở lên đã nói y hệt ở trước. Không ghi gì thì theo `cut.restarts`. Câu có giá, tên đường, lời chào luôn giữ.
 - Tên đường trên ảnh bìa (2 skill Môi Giới Duy): tin đăng → tên thư mục Drive ("18.45 Nguyễn Nhữ Lãm") → lời nói, chỉ khi là đường có thật và chắc chắn; không chắc thì ghi phường, quận.
+- Giá mới: tên thư mục Drive ghi "Giá mới 5.9 ..." thì thắng giá trong ảnh app. Sửa giọng (`voice_fix`) đọc lại giá, và cả đơn giá "78 triệu 1 mét vuông" nếu đơn giá đó tính theo giá cũ.
+- `grade.preset: "trong_sang"`: màu trong, tươi, trắng sạch. Thẻ bản đồ Môi Giới Duy chỉ hiện khi tìm đúng đường trong đúng quận.
+- Toàn thân: `form.enabled` + `form.trigger` ("hãy để lại"...): bảng xanh giống ảnh bìa hiện từ câu đó tới hết video.
 - `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.
 - `cut.tails`: bớt câu đệm cuối câu lặp lại "đó quý anh chị ha" (giữ lần đầu, lần cuối, cứ 3 lần giữ 1).
 - `cut.keep`: chừa bao nhiêu giây ở mỗi đầu chỗ nghỉ (mặc định 0.1). `broll.repeat`: mỗi cảnh trám hiện tối đa mấy lần (mặc định 2, cần `strict`).

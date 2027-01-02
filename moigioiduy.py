@@ -47,7 +47,7 @@ def gia(v, don="đ"):
 def _specs(highlights, words):
     """Như phatnhangon.specs, thêm nhà cấp 4 (tin ghi "C4", không có số tầng)."""
     s = pnn.specs(highlights, words)
-    if not s["floors"] and any(h["kind"] == "cap4" for h in highlights):
+    if (not s["floors"] or s.get("floors_short") == "1 TẦNG") and any(h["kind"] == "cap4" for h in highlights):
         s["floors"] = s["floors_short"] = "CẤP 4"
     return s
 
@@ -343,8 +343,13 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
         # giá thật: lần nói cuối; không nói thì hiện lúc kết video
         if s["price"]:
             said = [t for t in s["price_said"] if tend < t < lim - 1.5]
-            t = said[-1] if said else max(tend + 0.2, dur - 5.0)
-            _place(items, t, 4.5, lim, 3.0, "the_gia", nego=nego)
+            if form_t is not None:       # cuối video đã có form ghi giá: thẻ giá chỉ hiện ở lần nói giá còn đủ chỗ
+                said = [t for t in said if t < lim - 3.0]
+                t = said[-1] if said else None
+            else:
+                t = said[-1] if said else max(tend + 0.2, dur - 5.0)
+            if t is not None:
+                _place(items, t, 4.5 if form_t is None else 3.5, lim, 3.0, "the_gia", nego=nego)
         if s["dims"]:
             t = first.get("dims") or first.get("area")
             if t:
@@ -357,8 +362,9 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
             if ts:
                 png = os.path.join(tmp, "mgd_map.png")
                 try:
-                    if ban_do(highlights, s, cfg, png, log):
-                        _place(items, min(ts), 3.2, lim, 4.0, "ban_do", png=png)
+                    lop = ban_do(highlights, s, cfg, png, log)
+                    if lop:
+                        _place(items, min(ts), 3.4, lim, 4.0, "ban_do", png=png, lop=lop)
                 except Exception as e:  # noqa: BLE001
                     log(f"Bản đồ: lỗi ({e}), bỏ qua")
         if "floors" in first and s["floors"]:
@@ -390,7 +396,7 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
             _nen_luoi(cfg, png)
             cards.append((it["t0"], it["t1"], png, "mgd", None))
         elif it["kind"] == "ban_do":
-            cards.append((it["t0"], it["t1"], it["png"], "mgd", None))
+            cards.append((it["t0"], it["t1"], it["png"], "bando", it["lop"]))
         elif it["kind"] == "the_gia":
             png = os.path.join(tmp, "mgd_gia.png")
             _the_gia(cfg, s, it, png)
@@ -473,82 +479,166 @@ def _the_gia(cfg, s, it, path):
     im.save(path)
 
 
-def ban_do(highlights, s, cfg, path, log):
-    """Thẻ VỊ TRÍ: bản đồ OpenStreetMap thật, đổi sang màu nâu - cam giống mẫu."""
-    import io
+def _tim_duong(ten, quan, city, log):
+    """(tâm lat, lon, [đoạn đường [(lat, lon)...]]) của đường `ten` ĐÚNG trong quận; None nếu không có.
+    Chỉ hỏi "Đường Gò Dầu, Quận Tân Phú" thì máy chủ bản đồ trả về Gò Dầu ở Tây Ninh (02/01/2027), nên kết quả phải
+    trùng tên đường và nằm trong khung của quận."""
+    import json
     import time
+    import urllib.parse
+    import duong
+    import extras
+
+    def hoi(q, n):
+        u = "https://nominatim.openstreetmap.org/search?" + urllib.parse.urlencode(
+            {"q": q, "format": "json", "limit": n, "countrycodes": "vn", "polygon_geojson": 1, "dedupe": 0})
+        for lan in range(4):      # máy chủ thỉnh thoảng báo lỗi 629
+            time.sleep(1.1 + lan)   # quy định của Nominatim: tối đa 1 lần / giây
+            try:
+                return json.loads(extras._get(u).decode("utf-8"))
+            except Exception as e:  # noqa: BLE001
+                loi = e
+        log(f"Bản đồ: không tra được địa chỉ ({loi})")
+        return []
+
+    plain = lambda x: re.sub(r"^(duong|pho)\s+", "", duong._plain(x).lower().strip())  # noqa: E731
+    khung = (10.35, 11.17, 106.35, 107.03)       # cả TP.HCM (trước sáp nhập)
+    if quan:
+        q = hoi(f"Quận {quan}, {city}", 1) or hoi(f"{quan}, {city}", 1)
+        if q:
+            a, b, c, d = (float(x) for x in q[0]["boundingbox"])
+            if khung[0] <= a and b <= khung[1] and khung[2] <= c and d <= khung[3]:
+                khung = (a - 0.003, b + 0.003, c - 0.003, d + 0.003)
+    trong, ngoai = [], []
+    for q in dict.fromkeys((f"Đường {ten}, {city}", f"{ten}, {city}", f"{ten}, {quan}, {city}" if quan else f"{ten}, {city}")):
+        for r in hoi(q, 40):       # 1 con đường chia nhiều đoạn, mỗi câu hỏi trả về vài đoạn khác nhau
+            la, lo = float(r["lat"]), float(r["lon"])
+            g = r.get("geojson") or {}
+            if r.get("class") != "highway" or g.get("type") != "LineString" or plain(r["display_name"].split(",")[0]) != plain(ten):
+                continue
+            pts = [(y, x) for x, y in g["coordinates"]]
+            kho = trong if khung[0] <= la <= khung[1] and khung[2] <= lo <= khung[3] else ngoai
+            if pts not in kho:
+                kho.append(pts)
+    if not trong:
+        return None
+    # tâm: điểm nằm trên đường (phần trong quận), gần giữa nhất
+    het = [p for d in trong for p in d]
+    my, mx = sum(p[0] for p in het) / len(het), sum(p[1] for p in het) / len(het)
+    tam = min(het, key=lambda p: (p[0] - my) ** 2 + (p[1] - mx) ** 2)
+    # đoạn cùng tên chạy tiếp sang quận bên cạnh cũng tô; cùng tên ở nơi khác hẳn thì không
+    doan = trong + [d for d in ngoai if min(abs(p[0] - tam[0]) + abs(p[1] - tam[1]) for p in d) < 0.03]
+    # khe hở ngắn giữa 2 đoạn (giao lộ, đoạn bản đồ không trả về): nối thẳng
+    for a in range(len(doan)):
+        for b in range(a + 1, len(doan)):
+            p, q = min(((p, q) for p in (doan[a][0], doan[a][-1]) for q in (doan[b][0], doan[b][-1])),
+                       key=lambda x: abs(x[0][0] - x[1][0]) + abs(x[0][1] - x[1][1]))
+            if 0 < abs(p[0] - q[0]) + abs(p[1] - q[1]) < 0.0012:
+                doan.append([p, q])
+    return tam, doan
+
+
+PIN_Y = 900        # tâm bản đồ trong khung 1080 x 1920: dưới tên đường, trên phụ đề
+
+
+def ban_do(highlights, s, cfg, path, log):
+    """Thẻ VỊ TRÍ: bản đồ OpenStreetMap thật, sáng, kín khung; đường của căn nhà tô cam đậm; ghim rơi xuống.
+    Lưu 3 lớp: path (bản đồ, phóng chậm), *_ghim.png (ghim), *_chu.png (tên đường, quận). Trả về extra cho lớp vẽ."""
+    import io
     import numpy as np
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
     import extras
     W, H = cfg["output"]["width"], cfg["output"]["height"]
-    st, di = extras.last_of(highlights, "street"), extras.last_of(highlights, "district")
+    di = extras.last_of(highlights, "district")
     city = (cfg.get("map") or {}).get("city", "Thành phố Hồ Chí Minh")
-    ll = None
-    bare = re.sub(r"^(Đường|Phố)\s+", "", st["text"])
-    qs = ([f"{st['text']}, {di['text']}, {city}"] if di else []) + [f"{st['text']}, {city}", f"{bare}, {city}"]
-    for lan in range(3):         # máy chủ bản đồ thỉnh thoảng báo lỗi: chỉ hỏi lại những câu bị lỗi
-        again = []
-        for q in qs:
-            err = []
-            ll = extras.geocode(q, err.append)
-            time.sleep(1.1 + lan)   # quy định của Nominatim: tối đa 1 lần / giây
-            if ll:
-                break
-            if err:
-                again.append(q)
-        qs = again
-        if ll or not qs:
-            break
-    if not ll:
-        log("Bản đồ: không tìm thấy vị trí, bỏ qua thẻ bản đồ")
-        return False
-    z, size, up = 17, 700, 1.6     # phóng to ô bản đồ cho chữ tên đường dễ đọc
-    n = int(size / up)
-    fx, fy = extras._tile_xy(ll[0], ll[1], z)
-    left, top = fx * 256 - n / 2, fy * 256 - n / 2
-    m = Image.new("RGB", (n, n), (242, 239, 233))
-    got = 0
-    for tx in range(int(left // 256), int((left + n) // 256) + 1):
-        for ty in range(int(top // 256), int((top + n) // 256) + 1):
-            try:
-                t = Image.open(io.BytesIO(extras._get(f"https://tile.openstreetmap.org/{z}/{tx}/{ty}.png"))).convert("RGB")
-            except Exception:  # noqa: BLE001
-                continue
-            m.paste(t, (int(tx * 256 - left), int(ty * 256 - top)))
-            got += 1
+    ten = re.sub(r"^(Đường|Phố)\s+", "", extras.last_of(highlights, "street")["text"])
+    quan = re.sub(r"^Quận\s+(?=\D)", "", di["text"]) if di and not di["text"].lower().startswith("phường") else ""
+    got = _tim_duong(ten, quan, city, log)
     if not got:
+        log(f"Bản đồ: không thấy đường {ten} trong {quan or 'TP.HCM'}, bỏ thẻ bản đồ (không đặt bừa chỗ khác)")
+        return None
+    (la, lo), doan = got
+    Z, K = 17, 2.4                       # ảnh bản đồ vẽ to gấp rưỡi khung hình để phóng chậm không rung
+    bw, bh, f = int(W * 1.5), int(H * 1.5), 1.5
+    cx, cy = bw / 2, PIN_Y * f
+    fx, fy = (v * 256 for v in extras._tile_xy(la, lo, Z))
+    x0, y0 = fx - cx / K, fy - cy / K    # góc trái trên, tính bằng điểm ảnh của ô bản đồ
+    nw, nh = int(bw / K) + 2, int(bh / K) + 2
+    m, thieu, tong = Image.new("RGB", (nw, nh), (242, 239, 233)), 0, 0
+    for tx in range(int(x0 // 256), int((x0 + nw) // 256) + 1):
+        for ty in range(int(y0 // 256), int((y0 + nh) // 256) + 1):
+            tong += 1
+            try:
+                t = Image.open(io.BytesIO(extras._get(f"https://tile.openstreetmap.org/{Z}/{tx}/{ty}.png"))).convert("RGB")
+                m.paste(t, (round(tx * 256 - x0), round(ty * 256 - y0)))
+            except Exception:  # noqa: BLE001
+                thieu += 1
+    if thieu > tong / 4:
         log("Bản đồ: không tải được ảnh bản đồ, bỏ qua")
-        return False
-    a = np.asarray(m.resize((size, size), Image.LANCZOS)).astype(np.float32)
-    lum, sat = a.mean(2), a.max(2) - a.min(2)
-    # đường (trắng / vàng / cam của OSM) -> cam; chữ đen -> kem; nền -> nâu đậm
-    road = np.clip((lum - 243) / 9, 0, 1)
-    warm = ((a[..., 0] - a[..., 2] > 45) & (a[..., 0] > 225)).astype(np.float32)
-    road = np.maximum(road, warm)
-    ink = np.clip((150 - lum) / 70, 0, 1)
-    base = np.array([44, 25, 13], np.float32) + np.clip((235 - lum) / 90, 0, 1)[..., None] * np.array([28, 16, 9], np.float32)
-    out = base * (1 - road[..., None]) + np.array([238, 128, 44], np.float32) * road[..., None]
-    out = out * (1 - ink[..., None]) + np.array([255, 240, 214], np.float32) * ink[..., None]
-    im = Image.new("RGBA", (W, H), "#25130A")
-    x0, y0 = (W - size) // 2, 595
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], 36, fill=255)
-    im.paste(Image.fromarray(out.clip(0, 255).astype(np.uint8)), (x0, y0), mask)
+        return None
+    m = m.resize((int(nw * K), int(nh * K)), Image.LANCZOS).crop((0, 0, bw, bh))
+    m = ImageEnhance.Color(ImageEnhance.Contrast(m).enhance(1.12)).enhance(1.35).filter(ImageFilter.UnsharpMask(3, 90, 2))
+    # đường của căn nhà: viền trắng + cam
+    lop = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lop)
+    net = []
+    for pts in doan:
+        q = []
+        for a, b in pts:
+            px, py = (v * 256 for v in extras._tile_xy(a, b, Z))
+            q.append(((px - x0) * K, (py - y0) * K))
+        net.append(q)
+    for day, mau in ((46, (255, 255, 255, 255)), (32, (255, 106, 0, 255))):
+        for q in net:
+            d.line(q, fill=mau, width=day, joint="curve")
+            for px, py in (q[0], q[-1]):
+                d.ellipse([px - day / 2, py - day / 2, px + day / 2, py + day / 2], fill=mau)
+    bong = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    bong.paste((20, 20, 50, 110), (0, 6), lop.getchannel("A"))
+    m = m.convert("RGBA")
+    m.alpha_composite(bong.filter(ImageFilter.GaussianBlur(9)))
+    m.alpha_composite(lop)
+    m.convert("RGB").save(path)
+    # lớp chữ: nền xanh đậm mờ dần ở trên (tên đường) và ở dưới (phụ đề, tên thương hiệu)
+    yy = np.arange(H)
+    tren = np.clip(1 - (yy - 480) / 230, 0, 1) ** 1.3
+    duoi = np.clip((yy - 1180) / 260, 0, 1) ** 1.3
+    al = (np.maximum(tren * 0.97, duoi * 0.90) * 255).astype(np.uint8)
+    nen = np.zeros((H, W, 4), np.uint8)
+    nen[..., :3] = (10, 26, 92)
+    nen[..., 3] = al[:, None]
+    im = Image.fromarray(nen, "RGBA")
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle([x0, y0, x0 + size, y0 + size], 36, outline=ORANGE, width=5)
-    cx, cy = W // 2, y0 + size // 2
-    for r, w in ((86, 5), (58, 6)):
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=YELLOW, width=w)
-    d.rounded_rectangle([cx - 26, cy - 26, cx + 26, cy + 26], 10, fill=YELLOW)
-    d.rounded_rectangle([cx - 10, cy - 10, cx + 10, cy + 10], 3, fill=BROWN)
-    d.text((W // 2, 300), "VỊ TRÍ", font=_font(cfg, F_ITAL, 44), fill="#E9C9A6", anchor="mm")
-    d.text((W // 2, 395), s["street"], font=_fit(cfg, F_ITAL, 104, s["street"], 900), fill="white", anchor="mm",
-           stroke_width=5, stroke_fill=BROWN)
-    sub = s["district"] or s["ward"]
-    d.text((W // 2, 515), sub, font=_fit(cfg, F_ITAL, 96, sub, 860), fill=ORANGE, anchor="mm")
-    d.text((x0 + size - 16, y0 + size - 14), "© OpenStreetMap", font=_font(cfg, F_PILL, 22), fill="#E9C9A6", anchor="rs")
-    im.save(path)
-    return True
+    d.rounded_rectangle([W // 2 - 105, 178, W // 2 + 105, 240], 31, fill="#FFC61A")
+    d.text((W // 2, 209), "VỊ TRÍ", font=_font(cfg, F_ITAL, 40), fill="#0A1A5C", anchor="mm")
+    d.text((W // 2, 335), s["street"], font=_fit(cfg, F_ITAL, 128, s["street"], 940), fill="white", anchor="mm",
+           stroke_width=3, stroke_fill="#0A1A5C")
+    sub = ", ".join(x for x in (_phuong(s), s["district"]) if x) or city.upper()
+    d.text((W // 2, 452), sub, font=_fit(cfg, F_ITAL, 62, sub, 860), fill="#FFD21A", anchor="mm")
+    d.text((W - 24, 1150), "© OpenStreetMap", font=_font(cfg, F_PILL, 24), fill="#33405F", anchor="rs", stroke_width=3,
+           stroke_fill="white")
+    im.save(path.replace(".png", "_chu.png"))
+    # ghim đỏ cam có hình ngôi nhà, mũi nhọn chạm đúng tâm bản đồ
+    S4 = 3
+    g = Image.new("RGBA", (W, 420 * 1), (0, 0, 0, 0))
+    b = Image.new("RGBA", (300 * S4, 400 * S4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(b)
+    c, r, tip = 150 * S4, 112 * S4, 372 * S4
+    for them, mau in ((10 * S4, "white"), (0, "#E3121C")):
+        d.ellipse([c - r - them, 130 * S4 - r - them, c + r + them, 130 * S4 + r + them], fill=mau)
+        d.polygon([(c - r * 0.86 - them, 190 * S4), (c + r * 0.86 + them, 190 * S4), (c, tip + them * 0.8)], fill=mau)
+    d.ellipse([c - 78 * S4, 52 * S4, c + 78 * S4, 208 * S4], fill="white")
+    d.polygon([(c, 74 * S4), (c - 62 * S4, 130 * S4), (c + 62 * S4, 130 * S4)], fill="#E3121C")
+    d.rectangle([c - 43 * S4, 126 * S4, c + 43 * S4, 182 * S4], fill="#E3121C")
+    d.rectangle([c - 13 * S4, 146 * S4, c + 13 * S4, 182 * S4], fill="white")
+    b = b.resize((300, 400), Image.LANCZOS)
+    den = Image.new("RGBA", g.size, (0, 0, 0, 0))
+    ImageDraw.Draw(den).ellipse([W // 2 - 52, 360, W // 2 + 52, 392], fill=(10, 15, 40, 130))
+    g.alpha_composite(den.filter(ImageFilter.GaussianBlur(8)))
+    g.alpha_composite(b, (W // 2 - 150, 4))
+    g.save(path.replace(".png", "_ghim.png"))
+    return {"chu": path.replace(".png", "_chu.png"), "ghim": path.replace(".png", "_ghim.png"), "ghim_y": PIN_Y - 376,
+            "tam": PIN_Y / H}
 
 
 # ================================================= băng form / ảnh bìa ====

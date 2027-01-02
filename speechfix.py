@@ -54,7 +54,12 @@ COMMON_FIXES = [
     (r"dài (?:chủng|chuẫn|chủn|chuẩng)", "dài chuẩn"),
     (r"(chẳng|chằng) (?:nhận|những|nhẫn) thế", r"\1 những thế"), (r"(?:có )?đu nở (?:hội|hậu|hộ)", "có nở hậu"), (r"nở (?:hội|hộ)", "nở hậu"),
     (r"(?:con|còn|công) nhận (luôn|đủ|đầy đủ)", r"công nhận \1"), (r"mét vuông (?:con|còn) nhận", "mét vuông công nhận"),
-    (r"(?:gòi|gò|gồi|ngòi) (?:dầu|đầu)", "Gò Dầu"), (r"(?:ime|im e|eon|ion|ê ông|i on) tân phú", "Aeon Tân Phú"),
+    (r"(?:gòi|gò|gồi|ngòi) (?:dầu|đầu)", "Gò Dầu"), (r"(?:ime|imea|emea|im e|im e a|i mê a|ê mê a|e me a|eon|êon|ion|ê ông|i ông|i on|ai on|aeon|a e on)(?: (?:mo|mon|môn|mô|mâu|mao|mol|mall))? tân phú", "Aeon Mall Tân Phú"),
+    (r"(?:eon|êon|ion|aeon|ê ông|i on) (?:mo|mon|môn|mô|mâu|mao|mol)", "Aeon Mall"),
+    (r"(1|một) chục (thẳng|tới)", r"\1 trục \2"), (r"(thẳng) (1|một) chục", r"\1 \2 trục"), (r"đổ cổng", "đỗ cổng"),
+    (r"(?:xác|xát|sắt) nút giao", "sát nút giao"), (r"(?:trí|chí|kí|ký) gửi", "ký gửi"), (r"cho (?:phê|thê|thuế)", "cho thuê"),
+    (r"(?:với|dưới) phần (?:bình )?luận", "dưới phần bình luận"),
+    (r"(anh chị|tiện|nhà) (?:xe|xê|xay) mới", r"\1 xây mới"), (r"điều điểm cộng", "điểm cộng"),
     (r"mặt tiền đương", "mặt tiền đường"), (r"chủ (?:trang|tràng) (\d+(?:[.,]\d+)?)", r"chủ chào \1"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
@@ -162,6 +167,11 @@ def fix_price(words, facts=None, log=None):
     out = []
     for w in words:
         t = w["w"].strip()
+        dt = float((facts or {}).get("area") or 0)
+        if out and dt and re.fullmatch(r",\d+", t) and float(t[1:]) == dt:      # "dài 15 ,78 mét vuông" là 2 số, không phải 15,78
+            out[-1] = dict(out[-1], w=out[-1]["w"] + ",")
+            out.append(dict(w, w=re.match(r"\s*", w["w"]).group() + t[1:]))
+            continue
         if out and re.match(r"[.,]\d", t) and re.search(r"\d$", out[-1]["w"]) and w["s"] - out[-1]["e"] < 0.4:
             out[-1] = dict(out[-1], w=out[-1]["w"] + t, e=w["e"])
             continue
@@ -169,6 +179,10 @@ def fix_price(words, facts=None, log=None):
     for a, b in zip(out, out[1:]):      # "ngang tới 5.35 lượng" -> "5.35 lận"
         if re.search(r"\d$", a["w"]) and _core(b["w"]) == "lượng":
             b["w"] = b["w"].replace("lượng", "lận")
+    so = {"mốt": "1", "tư": "4"}
+    for a, b, c in zip(out, out[1:], out[2:]):      # "6 đồng mốt" = 6.1 (để so được với giá mới trong tin)
+        if re.search(r"\d$", a["w"]) and _core(b["w"]) in ("đồng", "tỷ", "tỉ") and _core(c["w"]) in so and not re.search(r"[.,!?…]$", b["w"]):
+            c["w"] = re.sub(r"(?i)mốt|tư", so[_core(c["w"])], c["w"])
     price = float((facts or {}).get("price") or 0)
     # giá nói bằng chữ: "sáu đồng 2", hay nghe thành "xá đồng 2" (căn Nguyễn Nhữ Lãm 01/01: giá nói 6 đồng 2, tin 5.999,
     # không ra số nên không so được với tin). Chỉ đổi khi con số sát giá trong tin đăng
@@ -303,6 +317,10 @@ def restarts(words, max_words=18):
         # "khỏi phải lo, căn này chỉ cần xách vali vào thôi và khỏi phải lo luôn, chỉ cần xách vali vào là ở": giữa 2 câu cùng ý
         if not why and len(set(y)) >= 5 and sum(t in xa for t in y) >= 0.6 * len(y) and all(t in xa or t in truoc for t in y):
             why = "trùng ý"
+        # lần đầu nói tên đường ("ở đây là đường Gò Dầu") luôn giữ: cần cho vị trí và thẻ bản đồ
+        if why and why != "bỏ dở" and any(tok[i] in ("đường", "phố") and i + 1 < b and words[i + 1]["w"].strip()[:1].isupper()
+                                          and " ".join(tok[i:i + 3]) not in " ".join(tok[:a]) for i in range(a, b)):
+            why = None
         if why:
             drop.add(k)
             out.append((words[a]["s"], words[a2]["s"], a, a2))
