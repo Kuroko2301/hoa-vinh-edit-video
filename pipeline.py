@@ -25,6 +25,14 @@ ASSET_EXT = {".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".mp3", ".wav", "
 VOICE_WORDS = ["voice", "giong", "goc", "review", "aroll", "a-roll", "main", "chinh", "thu am", "loi"]
 FILLER_WORDS = ["tram", "broll", "b-roll", "canh", "source", "phu", "chen"]
 
+# ------------------------------------------------- chuẩn xuất "bản A" ----
+# Di chốt 02/01/2027: mọi skill xuất bản hoàn chỉnh theo đúng chuẩn này. Ghi đè mục "output" trong skill ZIP,
+# vì các ZIP đã phát cho anh em đều ghi sẵn thông số cũ (crf 19, veryfast, không chặn bitrate).
+BAN_A = {"width": 1080, "height": 1920, "fps": 60}
+BAN_A_NEN = ["-c:v", "libx264", "-preset", "slow", "-crf", "20", "-maxrate", "12M", "-bufsize", "24M",
+             "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]
+
 # ---------------------------------------------------------------- skill ----
 DEFAULTS = {
     "name": "Mặc định",
@@ -32,7 +40,7 @@ DEFAULTS = {
     "input": {"smart": False},
     # làm sáng nhẹ gương mặt người nói (macdinh.py); amount 0–1, target = độ sáng mặt mong muốn
     "face_light": {"enabled": False, "amount": 0.5, "target": 150},
-    "output": {"width": 1080, "height": 1920, "fps": 30, "crf": 20, "preset": "veryfast"},
+    "output": dict(BAN_A),
     "whisper": {"model": "medium", "language": "vi", "prompt": ""},
     "cut": {
         "enabled": True, "max_gap": 0.5, "pad_before": 0.12, "pad_after": 0.18, "tail": 0.7,
@@ -129,7 +137,6 @@ BUILTIN_SKILLS = {
     },
     "eva-review-nha": {
         "name": "EVA – Review nhà",
-        "output": {"fps": 60, "crf": 19},
         "grade": {"preset": "mat_sang"},
         "subtitles": {"font": "Be Vietnam Pro Black", "size": 66, "highlight": "#FFE000", "y": 1440},
         "emphasis": {"enabled": True, "color": "#FFE000", "size": 124, "y": 536, "duration": 2.0},
@@ -255,7 +262,7 @@ def cfg_from_house(root, house_path, display_name, log=None):
     đọc house.json mẫu để biết PHONG CÁCH edit, rồi dịch sang cài đặt của máy edit web."""
     with open(house_path, encoding="utf-8") as f:
         h = json.load(f)
-    cfg = {"name": display_name, "output": {"fps": 60, "crf": 19}}
+    cfg = {"name": display_name}
     if isinstance(h.get("grade"), str) and h["grade"].strip():
         cfg["grade"] = {"preset": "", "filter": h["grade"].strip()}
     else:
@@ -1940,6 +1947,7 @@ def _save(workdir, S):
 
 def stage_download(drive_url, skill_cfgs, workdir, log):
     cfg = combine_skills(skill_cfgs)
+    cfg["output"] = dict(BAN_A)
     log("Skill đang dùng: " + cfg["name"])
     src = os.path.join(workdir, "src")
     os.makedirs(os.path.join(workdir, "tmp"), exist_ok=True)
@@ -2792,10 +2800,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         fh.write(fgs)
     cmd = ["ffmpeg", "-y", "-v", "error"] + ins + [
         "-filter_complex_script", fgfile, "-map", "[vout]", "-map", "[aout]",
-        "-t", f"{new_dur:.3f}", "-r", str(FPS),
-        "-c:v", "libx264", "-preset", o.get("preset", "veryfast"), "-crf", str(o.get("crf", 20)),
-        "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+        "-t", f"{new_dur:.3f}", "-r", str(FPS)] + BAN_A_NEN + [out]
     run_ffmpeg_progress(cmd, new_dur, on_pct, log)
     pi = probe(out)
     v = pi["video"] or {}

@@ -5,6 +5,7 @@ những công cụ skill bật**, đúng kiểu skill ghi. Phần nào skill kh�
 
 | Công cụ | Mục trong skill.json | Các kiểu có sẵn |
 | --- | --- | --- |
+| Xuất video | (không chỉnh trong skill) | Mọi skill xuất theo chuẩn "bản A": 1080x1920, 60fps, SDR bt709, H.264 slow CRF 20, tối đa 12M, AAC 160k. Mục `output` trong skill.json bị bỏ qua |
 | Nghe lời nói | `whisper` | `model`: `large-v3` (chuẩn nhất, mặc định skill EVA), `large-v3-turbo` (nhanh gấp đôi); `prompt`: tên riêng hay gặp; `fix_words`: {"chữ sai": "chữ đúng"} |
 | Cắt lặng, từ đệm | `cut` | `max_gap` (giây lặng tối đa), `fillers` (à, ừ, ờ…), `retakes` (cắt chỗ nói vấp nói lại), `stretch` + `max_syllable` (cắt chữ ngân dài dính "ờ…") |
 | Sửa giọng nói sai thông số | `voice_fix` | `kinds`: price, floors, rooms, width, length, area; `cover`: che miệng bằng B-roll |
