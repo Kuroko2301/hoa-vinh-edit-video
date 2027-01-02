@@ -131,7 +131,7 @@ def _strip(s):
     return unicodedata.normalize("NFC", s or "").lower()
 
 
-def mentions(words, t_lo, t_hi, amenity=False, maps=False):
+def mentions(words, t_lo, t_hi, amenity=False, maps=False, them=None):
     """[(giây, cảnh)] lúc người nói nhắc tới từng loại cảnh."""
     text, starts = "", []
     for w in words:
@@ -149,6 +149,8 @@ def mentions(words, t_lo, t_hi, amenity=False, maps=False):
                   stairs=[r"cầu thang", r"lên lầu", r"lửng"])
     if maps:
         kw = dict(kw, map=MAP)
+    for lab, pats in (them or {}).items():      # skill khai thêm: "broll": {"keywords": {"alley": ["khu vực này"]}}
+        kw = dict(kw, **{lab: list(kw.get(lab, [])) + list(pats)})
     for lab, pats in kw.items():
         for p in pats:
             for m in re.finditer(p, low):
@@ -257,7 +259,7 @@ def plan(words, new_dur, form_t, fillers, scenes, bl, snap, log=print, force=Non
     amen = bool(bl.get("amenity"))
     exact = bool(bl.get("exact"))
     khop = match_exact if exact else match
-    said = lambda a, b: mentions(words, a, b, amen, exact and any(is_map(s) for s in scenes))  # noqa: E731
+    said = lambda a, b: mentions(words, a, b, amen, exact and any(is_map(s) for s in scenes), bl.get("keywords"))  # noqa: E731
     used = {}
     out = []
 
