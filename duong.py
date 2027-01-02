@@ -193,6 +193,14 @@ def from_title(title):
     return None
 
 
+def new_price(title):
+    """"Giá mới 5.9 12.34A Tên Đường" -> 5.9 (tỷ). None nếu không ghi giá mới. Sau giá phải còn "tỷ" hoặc số nhà,
+    để "Giá mới 18.45 Gò Dầu" không thành giá 18.45 tỷ."""
+    m = re.search(r"gi[aá]\s*m[oơ]i\D{0,4}(\d{1,3}(?:[.,]\d{1,3})?)(?![\d.])(?=\s*(?:tỷ|tỉ|ty|đồng)|\D{1,6}\d)", unicodedata.normalize("NFC", title or "").lower().replace("mới", "moi"))
+    v = float(m.group(1).replace(",", ".")) if m else 0
+    return v if 0.5 <= v <= 300 else None
+
+
 def pick_spoken(highlights, log=None):
     """Tin đăng không có tên đường: chọn 1 tên trong lời nói để đưa lên ảnh bìa / bản đồ. Tên không có trong danh sách
     đường TP.HCM thì bỏ (thà để phường, quận còn hơn ghi sai). Nhắc nhiều đường ngang nhau

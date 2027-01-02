@@ -572,6 +572,8 @@ def parse_facts(text, log=None):
             re.search(rf"\b{up}\s*tang\b(?!\s*(?:lau|lung|ham))", strip_accents(low))
         if said and F.get("structure") and re.search(r"san thuong|\btum\b", strip_accents(low)):
             F["floors"] = up
+    if F.get("floors", 0) <= 1 and re.search(r"(?:nhà )c[aấ]p 4\b", low) and not re.search(r"\d\s*(?:lầu|trệt|lửng)", low):
+        F["cap4"] = True
     if not F.get("floors") and ((codes and codes[-1]["cap4"]) or re.search(r"(?:kết cấu|hiện trạng)\W{0,3}(?:nhà )?cấp 4\b", low)):
         F["cap4"] = True
     m = re.search(r"nở hậu\s*" + NUM, low)

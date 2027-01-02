@@ -129,6 +129,9 @@ def spoken_facts(words):
         if _f(m.group(1)) <= 5 or re.search(r"triệu[\s,]*$", low[max(0, m.start() - 8):m.start()]):
             continue
         add("area", m, [_f(m.group(1))])
+    # đơn giá "78 triệu 1 mét vuông": chỉ đọc lại khi giá bán đã đổi (xem find_fixes)
+    for m in re.finditer(r"(?<![\d.,])(\d{2,3})\s*triệu(?=\s*(?:/|trên|mỗi|1|một)?\s*(?:mét vuông|m2|m²))", low):
+        add("unit", m, [int(m.group(1))])
     out.sort(key=lambda x: x["i0"])
     return out
 
@@ -169,6 +172,8 @@ def say(kind, v, style="short"):
         whole = int(v)
         frac = round((v - whole) * 10)
         return f"{lead} {whole} mét {frac}" if frac else f"{lead} {whole} mét"
+    if kind == "unit":
+        return f"{int(v)} triệu"
     if kind == "area":
         return f"{_fmt(v)} mét vuông"
     return ""
@@ -205,8 +210,16 @@ def find_fixes(words, F, vcfg):
         if sp["kind"] == "length" and sp["said"].lower().startswith("sâu"):   # giữ đúng chữ người nói dùng
             sp["text"] = sp["text"].replace("dài", "sâu", 1)
         fixes.append(sp)
+    # giá mới thì đơn giá mỗi mét vuông cũng phải theo: 6.1 tỷ / 78 m2 = 78 triệu -> 5.9 tỷ = 76 triệu
+    cu = [x for x in fixes if x["kind"] == "price"]
+    if cu and F.get("area") and F.get("price"):
+        moi = round(float(F["price"]) * 1000 / float(F["area"]))
+        for sp in spoken_facts(words):
+            if sp["kind"] == "unit" and sp["vals"][0] != moi and \
+                    any(abs(float(v) * 1000 / float(F["area"]) - sp["vals"][0]) <= 1.5 for x in cu for v in x["vals"]):
+                fixes.append(dict(sp, truth=moi, text=say("unit", moi)))
     # nhiều chỗ sai quá thì sửa thứ quan trọng trước: giá, diện tích, kết cấu
-    rank = {"price": 0, "area": 1, "floors": 2}
+    rank = {"price": 0, "unit": 1, "area": 1, "floors": 2}
     keep = sorted(fixes, key=lambda x: rank.get(x["kind"], 3))[: int(vcfg.get("max_fixes", 5))]
     return sorted(keep, key=lambda x: x["i0"])
 
@@ -422,7 +435,7 @@ def _heard_ok(heard, fx):
         if sp["kind"] == fx["kind"] and any(_scaled_eq(float(v), float(fx["truth"])) for v in sp["vals"]):
             return True
     # kiểu Whisper viết "5.85 tỷ" / "6 tầng" liền
-    want = {"price": r"tỷ|tỉ", "floors": r"tầng|lầu", "rooms": r"phòng", "width": r"ngang",
+    want = {"price": r"tỷ|tỉ", "floors": r"tầng|lầu", "rooms": r"phòng", "width": r"ngang", "unit": r"triệu",
             "length": r"dài|sâu", "area": r"vuông|m2|m²|(?:m|mét)\b(?!\s*\d)"}.get(fx["kind"], "")
     num = _fmt(float(fx["truth"])).replace(".", "[.,]?")
     return bool(re.search(num + r"\s*(" + want + ")", heard.lower()) or

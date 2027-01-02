@@ -109,6 +109,9 @@ GRADES = {
                 "colortemperature=temperature=8000:mix=0.8",
     "trong_treo": "eq=contrast=1.02:brightness=0.04:saturation=1.05:gamma=1.08,"
                   "colortemperature=temperature=7200:mix=0.5",
+    # trong, tươi, trắng sạch, không ám xám tím (anh Duy góp ý 02/01/2027)
+    "trong_sang": "curves=all='0/0 0.06/0.03 0.25/0.27 0.5/0.59 0.75/0.84 1/1',vibrance=intensity=0.32,eq=saturation=1.10,"
+                  "colortemperature=temperature=6300:mix=0.35,unsharp=5:5:0.45",
     "dien_anh": "eq=contrast=1.12:saturation=0.85,colorbalance=rs=-0.04:bs=0.05:rh=0.05:bh=-0.05,"
                 "vignette=angle=PI/4",
 }
@@ -1957,9 +1960,15 @@ def stage_download(drive_url, skill_cfgs, workdir, log):
             log("Thông tin căn (từ tin đăng trong Drive): " + houseinfo.describe(facts))
         else:
             log("Thông tin căn: không đọc được thông tin từ ảnh tin đăng")
+    import duong
+    ten = drive_title(drive_url)
+    gia = duong.new_price(ten)
+    cu = float(facts.get("price") or 0)
+    if gia and abs(gia - cu) > 0.02 and (not cu or 0.6 * cu <= gia <= 1.2 * cu):     # anh em ghi "Giá mới 5.9" ở tên thư mục, ảnh app còn giá cũ
+        log(f"Giá mới theo tên thư mục Drive: {_fmt(gia)} tỷ" + (f" (ảnh tin đăng ghi {_fmt(facts['price'])})" if facts.get("price") else ""))
+        facts["price"] = gia
     if not facts.get("street"):      # ảnh tin đăng không đọc ra tên đường: lấy theo tên thư mục ("18.45 Nguyễn Nhữ Lãm")
-        import duong
-        st = duong.from_title(drive_title(drive_url))
+        st = duong.from_title(ten)
         if st:
             facts["street"] = st
             log("Tên đường lấy theo tên thư mục Drive: " + st)
@@ -2591,6 +2600,23 @@ def stage_render(workdir, log, on_pct=lambda p: None):
                       f":eof_action=pass[cc{j}]")
             cur = f"cc{j}"
             idx += 1
+            continue
+        if kind == "bando":   # bản đồ kín khung (Môi Giới Duy): nền phóng chậm quanh ghim, ghim rơi xuống, tên đường trượt vào
+            n, ty = max(2, int(L * FPS)), extra["tam"]
+            ra = f"fade=t=out:st={t1 - 0.25:.3f}:d=0.25:alpha=1"
+            bat = f"enable='between(t,{t0:.3f},{t1:.3f})':eof_action=pass"
+            for k, (tep, vao, y) in enumerate((
+                    (png, f"zoompan=z='1+0.10*on/{n}':x='iw/2-iw/zoom/2':y='ih*{ty:.4f}*(1-1/zoom)':d=1:s={W}x{H}:fps={FPS},format=rgba,"
+                          f"setpts=PTS-STARTPTS+{t0:.3f}/TB,fade=t=in:st={t0:.3f}:d=0.25:alpha=1", "0"),
+                    (extra["chu"], f"format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,fade=t=in:st={t0:.3f}:d=0.25:alpha=1", "0"),
+                    (extra["ghim"], f"format=rgba,setpts=PTS-STARTPTS+{t0:.3f}/TB,fade=t=in:st={t0 + 0.3:.3f}:d=0.12:alpha=1",
+                     f"'{extra['ghim_y']}-320*pow(max(0,1-(t-{t0 + 0.3:.3f})/0.28),2)"
+                     f"-26*between(t,{t0 + 0.58:.3f},{t0 + 0.80:.3f})*sin(PI*(t-{t0 + 0.58:.3f})/0.22)'"))):
+                ins += ["-loop", "1", "-framerate", str(FPS), "-t", f"{L:.3f}", "-i", tep]
+                fg.append(f"[{idx}:v]{vao},{ra}[bd{j}_{k}]")
+                fg.append(f"[{cur}][bd{j}_{k}]overlay=0:{y}:{bat}[bo{j}_{k}]")
+                cur = f"bo{j}_{k}"
+                idx += 1
             continue
         if kind == "cg":   # thẻ anh Cường: từng lớp cắt sát hình, hiện dần + trượt nhẹ vào chỗ
             ins += ["-loop", "1", "-framerate", str(FPS), "-t", f"{L:.3f}", "-i", png]
