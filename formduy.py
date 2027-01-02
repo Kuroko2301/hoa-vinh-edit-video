@@ -200,6 +200,59 @@ def anh_nguoi(S, tmp, log, mau_phim=""):
         return None
 
 
+def mo_nen_duoi(anh, log):
+    """Làm mờ nhẹ phần nền nửa dưới (xe cộ, lề đường) sau lưng người: biển số nằm nghiêng OCR không đọc ra vẫn hết
+    đọc được. Người và phần nhà phía trên giữ nét."""
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image, ImageFilter
+        import moigioiduy
+        a = np.asarray(anh.convert("RGB"))
+        ss = moigioiduy._modnet(log)
+        x = cv2.resize(a, (576, 512), interpolation=cv2.INTER_AREA).astype(np.float32) / 127.5 - 1
+        m = ss.run(None, {ss.get_inputs()[0].name: x.transpose(2, 0, 1)[None]})[0][0, 0]
+        # chỉ giữ người lớn nhất: người đi đường và xe phía sau vẫn mờ
+        n, nhan, st, _ = cv2.connectedComponentsWithStats((m > 0.5).astype(np.uint8), connectivity=8)
+        if n < 2:
+            return None
+        giu = (nhan == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+        nguoi = cv2.resize(m * cv2.dilate(giu, np.ones((7, 7), np.uint8)), (a.shape[1], a.shape[0]))
+        mo = np.asarray(anh.filter(ImageFilter.GaussianBlur(anh.width / 130)), np.float32)
+        doc = np.clip((np.linspace(0, 1, anh.height) - 0.42) / 0.12, 0, 1)[:, None]
+        k = (doc * (1 - nguoi))[..., None]
+        return Image.fromarray((a * (1 - k) + mo * k).astype(np.uint8))
+    except Exception as e:  # noqa: BLE001
+        log(f"Ảnh trên form: không tách được người ({e})")
+        return None
+
+
+def che_so(anh, tmp, log):
+    """Ảnh trên form được phóng to và đứng yên nên biển số nhỏ dễ đọc: dò lại trên ảnh phóng lớn rồi làm mờ."""
+    try:
+        import cv2
+        import extras
+        from PIL import Image
+        k = 2270 / anh.width
+        to = anh.resize((int(anh.width * k), int(anh.height * k)), Image.LANCZOS)
+        a, b = os.path.join(tmp, "form_so.png"), os.path.join(tmp, "form_so_che.png")
+        to.save(a)
+        im, hop = cv2.imread(a), []
+        buoc = 1000        # dò từng mảnh: cả ảnh thì chữ số nhỏ bị bỏ sót
+        for y in range(0, max(1, im.shape[0] - 300), buoc - 250):
+            for x in range(0, max(1, im.shape[1] - 300), buoc - 250):
+                for bx in extras.detect_boxes(im[y:y + buoc, x:x + buoc].copy(), 2, 0.35):
+                    hop.append((bx[0] + x, bx[1] + y, bx[2] + x, bx[3] + y) + tuple(bx[4:]))
+        if not hop:
+            return anh
+        cv2.imwrite(b, extras.blur_boxes(im, hop))
+        log(f"Ảnh trên form: che {len(hop)} chỗ có số")
+        return Image.open(b).convert("RGB").resize(anh.size, Image.LANCZOS)
+    except Exception as e:  # noqa: BLE001
+        log(f"Ảnh trên form: không dò được số ({e})")
+        return anh
+
+
 # ------------------------------------------------------------------ vẽ ----
 def _ex(y):
     k = (y - H0 * 0.5) / (H0 * 0.5)
@@ -370,8 +423,12 @@ def bang(S, cfg, s, name, tag, gia, photo_nha, tmp, log):
     import pipeline
     g = cfg.get("grade") or {}
     anh = anh_nguoi(S, tmp, log, g.get("filter") or pipeline.GRADES.get(g.get("preset", "natural"), "")) if fc.get("photo", "nguoi") == "nguoi" else None
+    if anh is not None:
+        anh = mo_nen_duoi(anh, log)     # không tách được người thì dùng ảnh nhà
     if anh is None:
         anh = photo_nha()
+    if anh is not None:
+        anh = che_so(anh, tmp, log)
     duong = extras.find_font(cfg["_fonts_dirs"], (F[1],))
     return ve(lambda c: extras.pil_font(duong, max(8, int(c))), fc.get("theme", "do"), name, tag, vitri, lon, nho, gia, anh,
               cfg["output"]["width"])
