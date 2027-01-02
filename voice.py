@@ -108,6 +108,10 @@ def spoken_facts(words):
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:tầng|lầu)\b", low):
         if any(a <= m.start() < b for a, b in struct) or m.start() in price_tang:
             continue
+        # "còn 3 tầng trên lầu nữa và 1 tầng dưới đất": đếm từng phần của nhà, không phải tổng số tầng
+        if re.match(r"\s*(?:ở\s+|bên\s+|phía\s+)?(?:trên|dưới|lửng|hầm|trệt|nữa|như vậy|như thế)\b", low[m.end():]) or \
+                re.search(r"\b(?:còn|thêm|mỗi|từng|lên|tới|cách)\s*$", low[max(0, m.start() - 8):m.start()]):
+            continue
         add("floors", m, [int(m.group(1))])
     for m in re.finditer(r"(?<![\d.,])(\d{1,2})\s*(?:phòng ngủ|pn\b|phòng\b)", low):
         add("rooms", m, [int(m.group(1))])
@@ -127,6 +131,11 @@ def spoken_facts(words):
             continue
         # "chưa tới 100 triệu 1 mét vuông" cũng là đơn giá
         if _f(m.group(1)) <= 5 or re.search(r"triệu[\s,]*$", low[max(0, m.start() - 8):m.start()]):
+            continue
+        # "ban công ... 16m2", "phòng này 20 mét vuông": diện tích 1 phần của nhà
+        cau = re.split(r"[.!?]\s", low[max(0, m.start() - 110):m.start()])[-1]
+        if re.search(r"b[aà]n công|phòng|sân|bếp|lửng|giếng trời|gara|nhà vệ sinh|toilet", cau) and \
+                not re.search(r"căn này|căn nhà|nhà này|nhà mình|diện tích|công nhận|phòng ngủ", cau):
             continue
         add("area", m, [_f(m.group(1))])
     # đơn giá "78 triệu 1 mét vuông": chỉ đọc lại khi giá bán đã đổi (xem find_fixes)
@@ -179,6 +188,24 @@ def say(kind, v, style="short"):
     return ""
 
 
+_CHU = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
+
+
+def cach_doc(text):
+    """Các cách viết để máy đọc giá: "5 đồng 85" -> nguyên văn, "năm đồng tám lăm" (kiểu nói quen miệng),
+    "năm đồng tám mươi lăm". Cách này nghe chưa rõ thì thử cách kia."""
+    m = re.match(r"(.*?)(\d{1,2}) (đồng|tỷ) (\d)(\d?)(?!\d)(.*)$", text)
+    if not m:
+        return [text]
+    truoc, a, don, b, c, sau = m.groups()
+    dau = truoc + _CHU[int(a)] if int(a) < 10 else truoc + a
+    if not c:
+        return [text, f"{dau} {don} {_CHU[int(b)]}{sau}"]
+    cuoi = {"5": "lăm", "1": "mốt" if b > "1" else "một", "4": "tư" if b > "1" else "bốn"}.get(c, _CHU[int(c)])
+    chuc = "mười" if b == "1" else f"{_CHU[int(b)]} mươi"
+    return [text] + ([] if b in "01" else [f"{dau} {don} {_CHU[int(b)]} {cuoi}{sau}"]) + ([] if b == "0" else [f"{dau} {don} {chuc} {cuoi}{sau}"])
+
+
 def find_fixes(words, F, vcfg):
     kinds = vcfg.get("kinds") or ["price", "floors", "rooms", "width", "length", "area"]
     fixes = []
@@ -203,6 +230,9 @@ def find_fixes(words, F, vcfg):
         # giá nói tròn "hơn 5 tỷ" / "5 tỷ" mà tin đăng 5.85: cố ý nói tròn, không sửa
         if sp["kind"] == "price" and len(sp["vals"]) == 1 and int(sp["vals"][0]) == int(t) \
                 and float(sp["vals"][0]).is_integer():
+            continue
+        # lệch quá xa (16 m2 với nhà 49 m2): đang nói thứ khác, không phải nói sai diện tích nhà
+        if sp["kind"] == "area" and not 0.5 <= float(sp["vals"][0]) / float(t) <= 2:
             continue
         sp = dict(sp, truth=t, text=say(sp["kind"], t, vcfg.get("price_style", "short")))
         if sp["kind"] == "price" and "đồng" in sp["said"].lower() and "triệu" not in sp["text"]:
@@ -311,7 +341,7 @@ def pick_reference(words, voice_wav, avoid, tmp, sec=(4.0, 8.0)):
     return ref, best
 
 
-def _patch(audio, fx, gen, tmp):
+def _patch(audio, fx, gen, tmp, nhanh=1.2):
     """Ghép tiếng mới vào bản sao của audio (stereo 48k). Trả về (audio mới, số mẫu đã chèn)."""
     out = audio.copy()
     D = fx["t1"] - fx["t0"]
@@ -319,8 +349,8 @@ def _patch(audio, fx, gen, tmp):
     g = len(gen) / SR
     # co giãn thật ít (0.9–1.2x) để giọng còn rõ; dài hơn thì lấn vào khoảng lặng phía sau,
     # ngắn hơn thì để 1 nhịp nghỉ tự nhiên
-    target = min(max(D, g / 1.2), max(room, D)) if g > D else min(D, g / 0.9)
-    factor = min(1.2, max(0.9, g / max(0.2, target)))
+    target = min(max(D, g / nhanh), max(room, D)) if g > D else min(D, g / 0.9)
+    factor = min(nhanh, max(0.9, g / max(0.2, target)))
     gen = _tempo(gen, factor, tmp)
     a0 = int(fx["t0"] * SR)
     a1 = int(fx["t1"] * SR)
@@ -429,6 +459,11 @@ def _longer(fx, words):
     return dict(fx, i1=j, text=f"{fx['text']} {w}", said=f"{fx['said']} {w}")
 
 
+def _vua(gen, fx, nhanh):
+    """Giọng mới tăng tốc tối đa `nhanh` lần thì có đủ chỗ không (thiếu thì chữ cuối bị cắt cụt)."""
+    return len(gen) / SR / nhanh <= max(fx["room"], fx["t1"]) - fx["t0"] + 0.05
+
+
 def _heard_ok(heard, fx):
     ws = [{"w": x, "s": 0.0, "e": 0.0} for x in heard.replace(",", " , ").split()]
     for sp in spoken_facts(ws):
@@ -464,8 +499,9 @@ def synth(text, ref):
     return a
 
 
-def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
+def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None, gian=None):
     """check(audio16k) -> chữ Whisper nghe được, để tự kiểm tra câu đã ghép (None = không kiểm)."""
+    """gian: list nhận các chỗ phải nới thời gian [(giây, thêm mấy giây)]; None = không được nới."""
     """Sửa trực tiếp voice_wav. Trả về [(t0, t1, câu cũ, câu mới)]."""
     fixes = merge_near(find_fixes(words, F, vcfg), words)
     if not fixes:
@@ -499,28 +535,52 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
     audio = _read(voice_wav, SR, 2)
     done = []
     ok_fx = []
-    tries = max(1, int(vcfg.get("tries", 5)))
+    tries0 = max(1, int(vcfg.get("tries", 5)))
     todo = list(fixes)
+    da_dat = {}      # giá đã đọc rõ ở 1 chỗ thì dùng lại y giọng đó cho các chỗ khác: cả video không sót giá cũ
     while todo:
         first = todo.pop(0)
         longer = _longer(first, words)
         if longer:
             place(longer)
         best = None
+        la_gia = first["kind"] == "price"
+        nhanh = 1.3 if la_gia else 1.2
+        san = da_dat.get(first["text"], []) if la_gia else []
+        tries = len(san) + (tries0 * 2 if la_gia else tries0)     # giá là quan trọng nhất: kiên trì hơn
         for k in range(tries):
             fx = longer if longer and k % 2 == 0 else first   # xen kẽ bản dài hơn 1 chữ và bản gốc
             try:
-                gen = _trim_silence(synth(fx["text"], ref))
+                if k < len(san):
+                    fx = dict(first, text=san[k][0])
+                    gen = san[k][1].copy()
+                else:
+                    doc = cach_doc(fx["text"]) if la_gia else [fx["text"]]
+                    gen = _trim_silence(synth(doc[(k - len(san)) // 2 % len(doc)], ref))
             except Exception as e:  # noqa: BLE001
                 log(f"Sửa giọng: không tạo được giọng cho “{fx['text']}” ({e})")
                 break
             if len(gen) / SR < 0.55 * (fx["t1"] - fx["t0"]) and k < tries - 1:
                 continue   # máy đọc vội / nuốt chữ: tạo lại
-            patched, L = _patch(audio, fx, gen, tmp)
+            nen, them_gio = audio, 0.0
+            if la_gia and gian is not None and not _vua(gen, fx, 1.12):
+                # "5 đồng 9" -> "5 đồng 85" dài hơn mà câu sau nói liền: nới thêm chút thời gian ngay sau giá cũ,
+                # không thì chữ cuối bị cắt cụt ("5 đồng tám"). Hình được kéo giãn theo (pipeline.gian_hinh).
+                them_gio = min(1.0, len(gen) / SR / 1.12 - (fx["room"] - fx["t0"]) + 0.03)
+                p = int(fx["t1"] * SR)
+                nen = np.concatenate([audio[:p], np.zeros((int(them_gio * SR), audio.shape[1]), audio.dtype), audio[p:]])
+                fx = dict(fx, t1=fx["t1"] + them_gio, room=fx["room"] + them_gio, cho_them=fx["t1"],
+                          ctx=(fx["ctx"][0], fx["ctx"][1] + them_gio))
+            patched, L = _patch(nen, fx, gen, tmp, nhanh)
             ok = True if check is None else _verify(patched, fx, check)
             if ok:
                 best = (patched, L)
+                them = fx["text"][len(first["text"]):].strip().lower()
+                if la_gia and k >= len(san) and them in ("", "thôi", "luôn", "ha", "nha", "nè", "đó", "nhé", "lận"):
+                    da_dat.setdefault(first["text"], []).append((fx["text"], gen))
                 break
+            if la_gia:
+                log(f"Sửa giọng lúc {fx['t0']:.1f}s: lần {k + 1} nghe ra “{fx.get('heard', '')}”, thử lại")
             if k < tries - 1 and not fx.get("next_num") and _stray(_words_to_digits(fx.get("heard", "")), fx["text"]):
                 # còn nghe đuôi số cũ ("6 đồng" + "2"): mốc chữ lệch, che rộng thêm một chút rồi thử lại
                 fx["t1"] = fx["t1"] + 0.1
@@ -532,11 +592,39 @@ def apply_fixes(words, F, voice_wav, vcfg, tmp, log=print, check=None):
                 place(p)
             todo = fx["parts"] + todo
             continue
+        if best is None and la_gia and not first.get("lai"):
+            place(first)
+            first["lai"] = True        # làm các chỗ khác trước, có giọng đọc rõ rồi quay lại chỗ này
+            todo.append(first)
+            continue
+        if best is None and san and _vua(san[0][1], first, 1.4):
+            # giọng này đã nghe rõ ở chỗ khác trong video, chỉ là Whisper nghe lại đoạn này chưa ra: vẫn thay, miễn giá cũ đã mất
+            fx = dict(first, text=san[0][0])
+            best = _patch(audio, fx, san[0][1].copy(), tmp, 1.4)
+            _verify(best[0], fx, check)
+            con = _words_to_digits(fx.get("heard", ""))
+            if _stray(con, fx["text"]) or any(
+                    x["kind"] == "price" and x["vals"] == first["vals"]
+                    for x in spoken_facts([{"w": z, "s": 0.0, "e": 0.0} for z in con.replace(",", " , ").split()])):
+                best = None
         if best is None:
             log(f"Sửa giọng lúc {fx['t0']:.1f}s: giọng tạo ra nghe chưa rõ “{fx['text']}” "
                 f"(nghe ra “{fx.get('heard', '')}”), giữ nguyên giọng gốc")
             continue
         audio, L = best
+        if fx.get("cho_them"):
+            moc, n = fx["cho_them"], them_gio
+            gian.append((moc - sum(b for a, b in gian if a < moc), n))     # mốc theo video lúc chưa giãn
+            for j, w in enumerate(words):
+                if j > fx["i1"]:
+                    w["s"], w["e"] = w["s"] + n, w["e"] + n
+            words[fx["i1"]]["e"] += n
+            for x in todo:
+                place(x)
+            done = [(a + n, b + n, c, d) if a >= moc else (a, b, c, d) for a, b, c, d in done]
+            for x in ok_fx:
+                if x["t0"] >= moc:
+                    x["t0"], x["t1"], x["t_new"] = x["t0"] + n, x["t1"] + n, x["t_new"] + n
         D = fx["t1"] - fx["t0"]
         done.append((fx["t0"], fx["t0"] + max(D, L / SR), fx["said"], fx["text"]))
         fx["t_new"] = fx["t0"] + max(D, L / SR)
