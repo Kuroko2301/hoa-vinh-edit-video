@@ -15,6 +15,7 @@ import math
 import os
 import re
 import subprocess
+import unicodedata
 
 import chu3tang
 import phatnhangon as pnn
@@ -822,8 +823,8 @@ def bang_xanh(S, cfg, s, highlights, photo):
     return im
 
 
-def make_form(S, cfg, highlights, path, face_y, tmp, log):
-    """Vẽ băng form / ảnh bìa vào khung trong suốt đủ cỡ. Trả về False khi chẳng có thông tin gì."""
+def make_form(S, cfg, highlights, path, face_y, tmp, log, cuoi=False):
+    """Vẽ băng form (cuoi=True) / ảnh bìa vào khung trong suốt đủ cỡ. Trả về False khi chẳng có thông tin gì."""
     from PIL import Image
     s = _specs(highlights, S["new_words"])
     if not (s["street"] or s["district"] or s["price"] or s["area"]):
@@ -832,7 +833,14 @@ def make_form(S, cfg, highlights, path, face_y, tmp, log):
     if "_mgd_photo" not in cfg:
         cfg["_mgd_photo"] = _anh_nha(S, cfg, tmp, log)
     selfie = kind_of(cfg) == "mgd_selfie"
-    im = (bang_nau if selfie else bang_xanh)(S, cfg, s, highlights, cfg["_mgd_photo"])
+    if cuoi and (cfg["form"] or {}).get("look") == "diem_manh":
+        import formduy
+        nego = s["nego"] or re.search(r"thương lượng|\btl\b", unicodedata.normalize("NFC", S.get("listing") or "").lower())
+        ten, tag = (cfg["form"].get("name") or _brand(cfg, s)[0]), (cfg["form"].get("tag") or "NHÀ ĐẤT {quận}").replace("{quận}", s["district"]).strip()
+        im = formduy.bang(S, cfg, s, ten, tag, f"CHỈ {gia(s['price'])}" + (" TL" if nego else "") if s["price"] else "",
+                          lambda: cfg["_mgd_photo"], tmp, log)
+    else:
+        im = (bang_nau if selfie else bang_xanh)(S, cfg, s, highlights, cfg["_mgd_photo"])
     y = int(cfg["form"].get("y", 180)) if selfie else 340
     if face_y is not None and y + im.height > face_y - 10:
         y = max(110, int(face_y - 10 - im.height))

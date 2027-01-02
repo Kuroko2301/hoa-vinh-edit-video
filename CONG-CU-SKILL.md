@@ -105,7 +105,7 @@ Tắt phần kéo đều: `"audio": {"level": false}`.
 - Tên đường trên ảnh bìa (2 skill Môi Giới Duy): tin đăng → tên thư mục Drive ("18.45 Nguyễn Nhữ Lãm") → lời nói, chỉ khi là đường có thật và chắc chắn; không chắc thì ghi phường, quận.
 - Giá mới: tên thư mục Drive ghi "Giá mới 5.9 ..." thì thắng giá trong ảnh app. Sửa giọng (`voice_fix`) đọc lại giá, và cả đơn giá "78 triệu 1 mét vuông" nếu đơn giá đó tính theo giá cũ.
 - `grade.preset: "trong_sang"`: màu trong, tươi, trắng sạch. Thẻ bản đồ Môi Giới Duy chỉ hiện khi tìm đúng đường trong đúng quận.
-- Toàn thân: `form.enabled` + `form.trigger` ("hãy để lại"...): bảng xanh giống ảnh bìa hiện từ câu đó tới hết video.
+- Form cuối 2 skill Môi Giới Duy (`formduy.py`): `form.look: "diem_manh"` ghi 2 điểm mạnh nhất của căn nhà (ô tô ngủ trong nhà, mặt tiền, tặng nội thất, ngang lớn, hẻm ô tô, nở hậu...), chỉ lấy điều có trong tin đăng hoặc lời nói. `form.theme`: `"do"` (Selfie) / `"xanh"` (Toàn thân). `form.photo`: `"nguoi"` (khung hình thấy rõ mặt người nói) / `"nha"`. Bỏ `look` thì về form cũ. Hiện từ câu `form.trigger` ("hãy để lại"...) tới hết video.
 - `cut.restarts`: bỏ câu bỏ dở, câu nói lại theo cách khác. Câu có con số mà câu sau không nhắc lại thì luôn giữ.
 - `cut.tails`: bớt câu đệm cuối câu lặp lại "đó quý anh chị ha" (giữ lần đầu, lần cuối, cứ 3 lần giữ 1).
 - `cut.keep`: chừa bao nhiêu giây ở mỗi đầu chỗ nghỉ (mặc định 0.1). `broll.repeat`: mỗi cảnh trám hiện tối đa mấy lần (mặc định 2, cần `strict`).

@@ -82,6 +82,7 @@ def fix_ward(w, district=None):
 STRONG = [
     (r"mặt tiền kinh doanh|\bmtkd\b", "MẶT TIỀN KINH DOANH", "MẶT TIỀN KD"),
     (r"mặt tiền đường\s*(\d+)\s*m\b", "MẶT TIỀN ĐƯỜNG {0}M", "MẶT TIỀN"),
+    (r"góc 2 mặt hẻm", "CĂN GÓC 2 MẶT HẺM", "CĂN GÓC"),
     (r"lô góc|căn góc|2 mặt tiền|hai mặt tiền", "CĂN GÓC 2 MẶT TIỀN", "CĂN GÓC"),
     (r"mặt tiền|mặt phố", "NHÀ MẶT TIỀN", "MẶT TIỀN"),
     (r"hẻm xe tải|hẻm ô tô tải|xe tải (?:vào|tận|né|tránh)", "HẺM XE TẢI", "HẺM XE TẢI"),

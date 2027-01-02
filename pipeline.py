@@ -2407,7 +2407,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if mgd:
         if form_t is not None:
             face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
-            ok = moigioiduy.make_form(S, cfg, highlights, form_png, face_y, tmp, log)
+            ok = moigioiduy.make_form(S, cfg, highlights, form_png, face_y, tmp, log, cuoi=True)
     elif form_t is not None and cfg["form"].get("style") == "chi_hang":
         import chihang
         face_y = extras.face_top(base, [form_t + x for x in (0.4, 1.5, 3.0, 4.5) if form_t + x < new_dur])
