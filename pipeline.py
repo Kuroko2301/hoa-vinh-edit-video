@@ -2113,6 +2113,15 @@ def stage_transcribe(workdir, log):
     _save(workdir, S)
 
 
+def gian_hinh(aroll, gian, tmp, FPS, log):
+    """Kéo giãn nhẹ hình quanh các chỗ giọng được nới thêm thời gian, để hình và tiếng vẫn khớp."""
+    dst = os.path.join(tmp, "aroll_gian.mp4")
+    them = "+".join(f"{n:.3f}*clip((T-{max(0.0, t - 0.9):.3f})/{t + 0.1 - max(0.0, t - 0.9):.3f},0,1)" for t, n in gian)
+    run(["ffmpeg", "-y", "-v", "error", "-i", aroll, "-vf", f"setpts='PTS+({them})/TB',fps={FPS}", "-an",
+         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", dst], log)
+    return dst
+
+
 def stage_cut(workdir, log):
     S, cfg, o, W, H, FPS, tmp = _ctx(workdir)
     voice, vinfo, words = S["voice"], S["vinfo"], S["words"]
@@ -2174,7 +2183,18 @@ def stage_cut(workdir, log):
                                                  cpu_threads=max(1, os.cpu_count() or 2))
                 segs, _ = _MODELS[name].transcribe(a16, language=cfg["whisper"].get("language", "vi"), beam_size=5)
                 return " ".join(x.text for x in segs)
-            fixes = voice.apply_fixes(new_words, S["facts"], voice_wav, vf, tmp, log, check)
+            gian = []
+            fixes = voice.apply_fixes(new_words, S["facts"], voice_wav, vf, tmp, log, check, gian)
+            if gian:
+                new_dur = probe(voice_wav)["duration"]
+                moi, acc = [], 0.0       # độ dài từng đoạn cắt tính cả phần nới (face_light cộng dồn để biết chỗ nối)
+                for s, e in segs:
+                    moi.append((s, e + sum(n for t, n in gian if acc <= t < acc + e - s)))
+                    acc += e - s
+                segs = moi
+                if is_video:
+                    aroll = gian_hinh(aroll, gian, tmp, FPS, log)
+                log(f"Sửa giọng: nới thêm {sum(n for _, n in gian):.2f}s ở {len(gian)} chỗ cho giá mới đọc trọn chữ")
         except Exception as e:  # noqa: BLE001
             log(f"CẢNH BÁO: sửa giọng bị lỗi, giữ nguyên giọng gốc ({e})")
     S.update(segs=segs, new_words=new_words, new_dur=new_dur, is_video=is_video,
