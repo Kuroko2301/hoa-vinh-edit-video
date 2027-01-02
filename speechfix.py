@@ -61,6 +61,8 @@ COMMON_FIXES = [
     (r"(?:với|dưới) phần (?:bình )?luận", "dưới phần bình luận"),
     (r"(anh chị|tiện|nhà) (?:xe|xê|xay) mới", r"\1 xây mới"), (r"điều điểm cộng", "điểm cộng"),
     (r"mặt tiền đương", "mặt tiền đường"), (r"chủ (?:trang|tràng) (\d+(?:[.,]\d+)?)", r"chủ chào \1"),
+    # căn Lê Cao Lãng, anh Hoàng góp ý 02/01/2027 (khu họ Lê: các đường Lê ... ở Tân Phú)
+    (r"khu (?:hồ|hộ|hò|hỗ|họ|ho) (?:lê|lệ|le)", "khu họ Lê"), (r"(?:thiền|thiên|thiển|thiện) (?:trí|chí|chi|trì|trị)", "thiện chí"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
@@ -124,7 +126,8 @@ def fix_words(words, extra=None, log=None):
             n, new = hit
             toks = new.split()
             tail = re.sub(r"^.*?([,.!?…]*)$", r"\1", words[i + n - 1]["w"])
-            first_upper = words[i]["w"][:1].isupper()
+            # chỉ viết hoa khi ở đầu câu: "anh chị Thiền Trí" -> "anh chị thiện chí"
+            first_upper = words[i]["w"][:1].isupper() and (i == 0 or bool(re.search(r"[.!?…]$", words[i - 1]["w"].strip())))
             if len(toks) >= n:
                 parts = toks[:n - 1] + [" ".join(toks[n - 1:])]
             else:

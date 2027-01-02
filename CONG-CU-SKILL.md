@@ -77,6 +77,7 @@ Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), ski
 | `mograph`: thẻ `mg_place`, `must`, `icons`, `dodge_face` | Thẻ vị trí (ghim đỏ), các thẻ bắt buộc có, thẻ giá có hình, thẻ né mặt |
 | `title.dodge_face` | Khối tiêu đề né mặt người nói |
 | `broll.amenity`, `strict`, `name_match`: `auto` | Tách cảnh tiện ích khỏi cảnh đường phố; không chèn cảnh lệch lời; tên tệp ("vòng xoay lăng cha cả") khớp lời nói thì hiện đúng lúc |
+| `broll.exact` | Khớp chặt hơn (skill anh Hoàng): ảnh chụp bản đồ chỉ hiện lúc nói vị trí; nói phòng ngủ / bếp / WC mà không có đúng cảnh đó thì giữ hình người nói; chỗ sửa giọng cũng chỉ che bằng cảnh hợp lời |
 
 Skill đủ công đoạn (mẫu mặc định của Di): `skills/mau-mac-dinh.zip`.
 Từ 31/12/2026 đây là skill có sẵn duy nhất trên web (người mới vào chỉ thấy skill này). Muốn đổi mẫu: thay đúng tệp zip này.
