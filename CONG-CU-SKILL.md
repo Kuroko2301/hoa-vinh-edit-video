@@ -60,6 +60,10 @@ Kiểu **`cuong`** (đặt ở `title.style`, `emphasis.style`, file `cuong.py`)
   thêm dòng khi nói tới chỗ mới, tự ghép khoảng cách ("Chợ Tân Hương 200m"). Thẻ tự dời hoặc thu nhỏ để không che mặt.
 - `sfx.cg`: tiếng lúc thẻ hiện, `sfx.ding`: tiếng lúc thẻ giá hiện. Không có form cuối.
 
+Kiểu **`the_do`** (đặt ở `title.style`, file `hoang.py`, skill `skills/anh-hoang-mau-mac-dinh.zip` = Mẫu mặc định + khung này): bảng đỏ vát cạnh + 3–5 thanh trắng chữ đen.
+- Dòng chữ tự ghép từ tin đăng và lời nói: giảm giá (chỉ khi có ghi / có nói số tiền), hẻm / mặt tiền, đường - quận, DT, số tầng, giá `NHỈNH 7` (`exact_price`: true thì ghi đúng giá).
+- `discount`: false = không ghi số tiền giảm; `unit`: `toi` (củ tỏi thay chữ tỷ) hoặc `TỶ`; `max_lines`, `top`; `lines`: ghi sẵn từng dòng (`{T}` = tỷ). Khung nằm giữa thanh tìm kiếm và cột nút TikTok, tự né mặt.
+
 Công đoạn thêm của skill **Mẫu mặc định** (file `macdinh.py`), skill khác muốn dùng thì ghi thêm:
 
 | Mục trong skill.json | Tác dụng |

@@ -1691,7 +1691,7 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     tl = list(tit.get("lines") or [])
     title_price = ""
     hook_stack = tit.get("style") == "hook_stack"
-    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang", "cuong", "tram"):
+    if tit.get("enabled") and tit.get("auto") and not tl and not hook_stack and tit.get("style") not in ("tu_khoa", "phat_nha_ngon", "hieu_thich_nha", "mgd_selfie", "mgd_toan_than", "chi_hang", "cuong", "tram", "the_do"):
         loc = next((h["text"] for h in highlights if h["kind"] == "district"
                     and not h["text"].lower().startswith("phường")), "")
         st = next((h["text"] for h in highlights if h["kind"] == "street"), "")
@@ -1732,7 +1732,11 @@ def build_ass(words, duration, cfg, highlights, path, form_t=None, quiet=None, b
     htn = sub.get("enabled") and sub.get("style") == "hieu_thich_nha"
     the_cuong = tit.get("enabled") and tit.get("style") == "cuong"
     the_tram = tit.get("enabled") and tit.get("style") == "tram"
-    if the_tram:
+    if tit.get("enabled") and tit.get("style") == "the_do":
+        # Kiểu anh Hoàng: bảng đỏ + thanh trắng là hình đã vẽ sẵn (hoang.py)
+        title_end = (cfg.get("_hoang") or {}).get("title_end", 0.0)
+        info["title"] += (cfg.get("_hoang") or {}).get("title", [])
+    elif the_tram:
         # Kiểu "Trâm Nhà Đẹp – Thẻ cam": tiêu đề, chữ nhấn, sơ đồ là chuỗi khung đã vẽ sẵn (tram.py)
         title_end = (cfg.get("_tram") or {}).get("title_end", 0.0)
         info["sfx"] = (cfg.get("_tram") or {}).get("sfx", {})
@@ -2439,6 +2443,9 @@ def stage_render(workdir, log, on_pct=lambda p: None):
     if tit.get("enabled") and tit.get("style") == "cuong":
         import cuong
         cards += cuong.plan(S, cfg, highlights, base, form_t, tmp, log)
+    if tit.get("enabled") and tit.get("style") == "the_do":
+        import hoang
+        cards += hoang.plan(S, cfg, highlights, base, tmp, log)
     if tit.get("enabled") and tit.get("style") == "tram":
         import moigioiduy
         import tram
