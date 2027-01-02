@@ -67,6 +67,9 @@ COMMON_FIXES = [
     (r"bất đồng (?:xã|sả|sảng)", "bất động sản"), (r"có (?:những|nhẫn|nhẩn) ký gửi", "có nhận ký gửi"),
     # căn Lê Cao Lãng, anh Hoàng góp ý 02/01/2027 (khu họ Lê: các đường Lê ... ở Tân Phú)
     (r"khu (?:hồ|hộ|hò|hỗ|họ|ho) (?:lê|lệ|le)", "khu họ Lê"), (r"(?:thiền|thiên|thiển|thiện) (?:trí|chí|chi|trì|trị)", "thiện chí"),
+    # căn Lê Thúc Hoạch, chị Trâm góp ý 02/01/2027
+    (r"(?:với|bất|bắt|vất) (?:đồng|đông|động) (?:sản|sảng)", "bất động sản"), (r"ý (?:sách|thách|xích|sích) (gia đình|của)", r"ý thích \1"),
+    (r"(?:chị|chú) đang gửi chỉ", "chủ đang gửi chỉ"), (r"nhu cầu (?:tiền|tiềm) nhà", "nhu cầu tìm nhà"),
     (r"tìm nhà khó,? khó vinh lo", "tìm nhà khó, có Vinh lo"), (r"có mình lo", "có Vinh lo"),
 ]
 
@@ -334,6 +337,54 @@ def restarts(words, max_words=18):
     return out
 
 
+def again(words, min_same=5, span=15.0, log=None):
+    """Nói hỏng cả đoạn rồi nói lại từ đầu, chữ có khác đi: "Một số còn lại thì anh chị sẽ thích nhà, mua nhà cũ... tự tay.
+    Một số còn lại thì anh chị sẽ thích nhà cấp 4..." -> bỏ cả đoạn đầu. Trả về như find_retakes.
+    Con số ở đoạn đầu mà đoạn sau không nhắc lại thì giữ."""
+    tok = [_core(w["w"]) for w in words]
+    out, i = [], 0
+    while i < len(words):
+        hit = None
+        for j in range(i + min_same, min(len(words), i + 45)):
+            if words[j]["s"] - words[i]["s"] > span:
+                break
+            if not (re.search(r"[.,!?…]$", words[j - 1]["w"].strip()) or words[j]["s"] - words[j - 1]["e"] > 0.25):
+                continue
+            n = 0
+            while i + n < j and j + n < len(words) and tok[i + n] and tok[i + n] == tok[j + n]:
+                n += 1
+            if n < min_same or len({t for t in tok[i:i + n] if t not in DEM}) < 2:
+                continue
+            sau = tok[j:j + (j - i) + 12]
+            y = [t for t in tok[i + n:j] if t and t not in DEM]
+            if any(re.search(r"\d", t) and t not in sau for t in tok[i:j]) or sum(t in sau for t in y) < 0.5 * len(y):
+                continue
+            hit = j
+        if hit:
+            out.append((words[i]["s"], words[hit]["s"], i, hit))
+            i = hit
+        else:
+            i += 1
+    # "Khu vực này cũng không rất là ít ở tới nhà, khu vực này thì cũng rất là hiếm nhà cũ": máy nghe cũng thấy lủng củng
+    nhe = {"thì", "là", "mà", "cũng", "và"}
+    P, mat = phrases(words), {k for _, _, a, b in out for k in range(a, b)}
+    for (a, b, het), (a2, b2, _) in zip(P, P[1:]):
+        x, z = ([t for t in tok[c:d] if t and t not in nhe] for c, d in ((a, b), (a2, b2)))
+        n = 0
+        while n < min(len(x), len(z)) and x[n] == z[n]:
+            n += 1
+        if n < 3 or n == len(x) or len(x) > 12 or len(z) <= n or a in mat or any(re.search(r"\d", t) for t in x):
+            continue
+        mo = [w for w in words[a:b] if w.get("p", 1) < 0.3 and _core(w["w"]) not in DEM | {"ở", "sẽ", "trong"}]
+        # "cũng không rất là...": không ai nói vậy, chỉ có khi đang nói hỏng
+        sai = re.search(r"không rất|rất (là )?(không|cũng|thì)\b", " ".join(tok[a:b]))
+        if sai or (mo and not het):
+            out.append((words[a]["s"], words[a2]["s"], a, a2))
+        elif log:
+            log("Nghi nói hỏng nhưng giữ lại: " + " ".join("%s/%.2f" % (w["w"], w.get("p", 1)) for w in words[a:b]))
+    return sorted(out)
+
+
 def repeats(words):
     """Nguyên câu / cụm nói lại (không cần nằm sát nhau). Trả về như find_retakes.
     - 2 câu liền nhau cùng số liệu, cùng ý: "Nhà mình ngang tới 5.35, dài 12.2. Nhà mình ngang 5.35, dài 12.2": bỏ câu trước
@@ -368,6 +419,8 @@ def repeats(words):
         txt = " ".join(n)
         if len(n) < 4 or re.search(r"đồng|tỷ|tỉ|giá|chào|cảm ơn|xin|đường|\bem\b", txt):
             continue
+        if n[0] in ("dài", "sâu") and "ngang" in tok[max(0, a - 5):a]:
+            continue                                  # "ngang 4, | dài 22 mét": bỏ vế sau thì câu bị cụt
         truoc = " " + " ".join(t for i, t in enumerate(tok[:a]) if t and i not in gone) + " "
         if f" {txt} " in truoc:
             bo(a, b)

@@ -971,7 +971,7 @@ def transcribe(wav, cfg, log):
         for w in s.words or []:
             t = w.word.strip()
             if t:
-                words.append({"w": t, "s": float(w.start), "e": float(w.end)})
+                words.append({"w": t, "s": float(w.start), "e": float(w.end), "p": round(float(w.probability), 2)})
     log(f"Whisper nghe được {len(words)} từ")
     return words
 
@@ -1002,8 +1002,8 @@ def plan_cuts(words, total, cfg, log, snap=None):
                 log("Cắt chỗ nói lại: " + ", ".join(
                     " ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in rt))
                 kept = [w for k, w in enumerate(kept) if k not in drop_idx]
-        for key, fn, name in (("repeats", speechfix.repeats, "câu nói lặp"), ("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
-            hit = fn(kept) if c.get(key, key == "repeats" and c.get("restarts")) else []
+        for key, fn, name in (("restarts", speechfix.again, "đoạn nói hỏng, nói lại từ đầu"), ("repeats", speechfix.repeats, "câu nói lặp"), ("restarts", speechfix.restarts, "câu nói hỏng / trùng ý"), ("tails", speechfix.tails, "câu đệm lặp")):
+            hit = (fn(kept, log=log) if fn is speechfix.again else fn(kept)) if c.get(key, key == "repeats" and c.get("restarts")) else []
             if hit:
                 log(f"Cắt {name}: " + " | ".join(" ".join(w["w"] for w in kept[i0:i1]) for _, _, i0, i1 in hit))
                 near = snap or (lambda t: t)
@@ -2516,7 +2516,7 @@ def stage_render(workdir, log, on_pct=lambda p: None):
         import tram
         cards += tram.plan(S, cfg, highlights, base, form_t, tmp, log)
         kin = [(t0, t1, "", "mgd", None) for t0, t1, _, k, ex in cards if k == "tram" and ex.get("kin")]
-        overlays = moigioiduy.bo_canh_bi_the_che(overlays, kin, S, log)
+        overlays = moigioiduy.bo_canh_bi_the_che(tram.doi_canh_tram(overlays, kin, S, log), kin, S, log)
     boards = []
     mgc = cfg.get("mograph") or {}
     faces, covered = [], [(ov[2], ov[2] + ov[3]) for ov in overlays] if not card_geom(cfg) else []

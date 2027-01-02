@@ -591,6 +591,13 @@ def y_noi(words, s, c):
         (r"xe tải(?: \w+){0,4} (?:vào|thông|đậu|tránh|ra vô)", "XE TẢI VÀO THOẢI MÁI", "ĐƯỜNG TRƯỚC NHÀ"),
         (r"(?:ô tô|xe hơi)(?: \w+){0,3} (?:đỗ|đậu|đổ) (?:tận )?cửa", "Ô TÔ ĐỖ CỬA", "HẺM TRƯỚC NHÀ"),
         (r"yên tĩnh", "RẤT YÊN TĨNH", "KHU VỰC"),
+        (r"(?:đường|hẻm)(?: (?:trước|nhà|mình|này|là|rộng|tới|đường|hẻm|khoảng)){0,6} (\d{1,2}(?:[.,]\d+)?) (?:mét|m)(?! vuông)", r"RỘNG \1M", "ĐƯỜNG TRƯỚC NHÀ")
+        if not re.search(r"\d", s["alley"] or "") else (r"$^", "", ""),
+        (r"đồng bộ[^.]{0,30}(?:văn minh|đẹp)", "VĂN MINH · ĐẸP", "ĐỒNG BỘ HẾT"),
+        (r"hiếm (?:có )?nhà cũ(?: \w+){0,2} nhà cấp (?:4|bốn)", "NHÀ CŨ · NHÀ CẤP 4", "KHU NÀY RẤT HIẾM"),
+        (r"hiện tại[^.]{0,20}đất trống", "LÔ ĐẤT TRỐNG", "HIỆN TẠI LÀ"),
+        (r"tìm (?:lô |khu |mua )?đất[^.]{0,20}xây", "XÂY NHÀ MỚI", "ĐANG TÌM ĐẤT"),
+        (r"(?:xây|thiết kế)[^.]{0,20}theo ý (?:thích|mình|muốn)", "Ý THÍCH CỦA MÌNH", "XÂY THEO"),
         (r"văn phòng công ty", "VĂN PHÒNG CÔNG TY", "XUNG QUANH NHIỀU"),
         (r"(?:rất là |rất |cực )?hiếm (?:có )?(?:nhà|đất) bán", "RẤT HIẾM NHÀ BÁN", "KHU VỰC NÀY"),
         (r"(?:toàn|toàn là) nhà cao tầng", "NHÀ CAO TẦNG", "KHU VỰC NÀY TOÀN"),
@@ -628,13 +635,15 @@ def _tang_noi(words, t0, t1, s):
     return out
 
 
-def boi_canh(words, s):
+def boi_canh(words, s, facts=None):
     """Những điều chỉ ghi khi người nói có nói."""
     text = " ".join(_low(words))
     c = {"dat": bool(re.search(r"đất trống|lô đất trống|bán đất|bán lô đất", text)),
          "cu": bool(re.search(r"nhà cấp (?:4|bốn)|nhà cũ|nhà nát", text)),
          "hiem": "hiếm" in text, "vua_gui": bool(re.search(r"(?:vừa|mới)(?: mới)? (?:gửi|gọi|nhắn)", text)),
          "cong_nhan": "công nhận" in text, "o_ngay": bool(re.search(r"ở (?:ngay|liền)", text)), "text": text}
+    if (facts or {}).get("cap4"):       # tin đăng ghi nhà cấp 4: câu "ai thích đất trống" không phải nói về căn này
+        c["dat"], c["cu"] = False, True
     m = re.search(r"(\d{2,3}) triệu (?:trên |một |1 |/ ?)*(?:mét vuông|m2|m²|mét)", text)
     c["trieu"] = m.group(1) if m else ""
     m = re.match(r"(\d+)\s*TẦNG", s.get("floors_short") or "")
@@ -658,6 +667,7 @@ def _gia_noi(words, s, price):
 
 def lich(words, s, c, tend, lim, log):
     items, put = [], mgd._place
+    yn = [y for y in y_noi(words, s, c) if y[0] > tend]
     low = _low(words)
     first = {}
     for h in mgd._said(words, ["area", "dims", "floors", "rooms", "alley", "street"], s["area"]):
@@ -672,7 +682,13 @@ def lich(words, s, c, tend, lim, log):
         put(items, max(tend + 0.1, t - 0.5), 5.0, lim, 3.0, "gia")
     if s["w"] and s["l"] and ("dims" in first or "area" in first):
         t0 = first.get("dims", first.get("area"))
-        if put(items, t0 - 0.35, 4.4, lim, 2.5, "lo_dat"):
+        if 0 < t0 - first.get("area", t0) < 3:          # "88 mét vuông, ngang 4, dài 22": hiện từ lúc nói diện tích
+            t0 = first["area"]
+        xong = _trong(words, t0, t0 + 5, "dài", "sâu") or t0
+        sau = min([y[0] for y in yn if y[0] > xong] + [1e9])      # nói qua ý khác thì nhường chỗ
+        if any(1 < t0 - y[0] < 1.8 for y in yn):        # vừa nói "khuôn đất rất là đẹp": chờ chữ đó hiện xong
+            t0 += 0.35
+        if put(items, t0 - 0.35, max(3.2, min(4.4, sau - t0 + 0.75)), lim, 2.5, "lo_dat"):
             it = items[-1]
             a = _trong(words, it["t0"], it["t1"] - 1.2, "ngang")
             b = _trong(words, it["t0"], it["t1"] - 0.9, "dài", "sâu")
@@ -697,7 +713,9 @@ def lich(words, s, c, tend, lim, log):
                 items.pop()
     pins = pnn.pins(words, tend + 0.1, lim - 1.3)
     if s["street"]:
-        ts = [t for t in (first.get("street"), _trong(words, tend + 0.1, lim, "phường", "quận")) if t]
+        ten = s["street"].lower().split()   # "đường 8 mét" không phải nói tên đường: chờ tới lúc nói đúng tên đường / phường / quận
+        ts = [w["s"] for i, w in enumerate(words) if tend + 0.1 < w["s"] < lim and low[i:i + len(ten)] == ten]
+        ts = [t for t in ts[:1] + [_trong(words, tend + 0.1, lim, "phường", "quận")] if t]
         gan = ""
         if not ts and pins:
             ts = [pins[0][0]]
@@ -726,14 +744,41 @@ def lich(words, s, c, tend, lim, log):
     if s["area"] and "area" in first and not any(i["kind"] == "lo_dat" for i in items):   # thẻ lô đất đã ghi diện tích
         put(items, first["area"], 2.4, lim, 0.8, "cap", a="DIỆN TÍCH", b=f"{mgd._dot(s['area'])}M²")
     dung = set()
-    for t, a, b in y_noi(words, s, c):
-        if t > tend and b not in dung and put(items, t, 2.6, lim, 0.9, "cap", a=a, b=b):
+    for k, (t, a, b) in enumerate(yn):      # ý sau tới ngay thì ý trước nhường chỗ, để chữ quan trọng nào cũng kịp hiện
+        sau = min([u for u, _, x in yn[k + 1:] if x != b] + [t + 9])
+        if b not in dung and put(items, t, min(2.6, max(1.4, sau - t - 0.12)), lim, 1.9, "cap", a=a, b=b):
             dung.add(b)
     for t, ten, _ in pins:
         n = re.sub(r"^GẦN ", "", ten[0].upper())
         if not any(i.get("gan", "").upper() == n for i in items) and n != "ĐẦY ĐỦ TIỆN ÍCH":
             put(items, t, 2.4, lim, 0.9, "cap", a="GẦN NHÀ CÓ", b=n)
+    if s["w"] and s["l"] and not any(i["kind"] == "lo_dat" for i in items):
+        # biết ngang dài mà cả video không nhắc (hoặc hết chỗ): vẫn phải có hình khuôn đất, đặt vào khoảng trống dài nhất
+        ds = sorted(items, key=lambda i: i["t0"])
+        trong = max(((b - a, a) for a, b in zip([tend] + [i["t1"] for i in ds], [i["t0"] for i in ds] + [lim])), default=(0, 0))
+        if trong[0] >= 3.0:
+            t0 = trong[1] + min(0.5, (trong[0] - 2.7) / 2)
+            items.append(dict(kind="lo_dat", t0=t0, t1=t0 + min(4.4, trong[0] - 0.25), t_ngang=0.5, t_dai=1.0, t_dt=1.5))
     return sorted(items, key=lambda i: i["t0"])
+
+
+def doi_canh_tram(overlays, kin, S, log):
+    """Cảnh trám trùng lúc thẻ khuôn đất kín màn hình: dời ra ngay sau thẻ (như mẫu) thay vì mất luôn."""
+    out, het = [], 0.0
+    for o in sorted(overlays, key=lambda o: o[2]):
+        t = max(o[2], het)
+        for x, y, *_ in sorted(kin):
+            if t < y and t + o[3] > x:
+                t = y + 0.02
+        if t - o[2] > 5 or t + o[3] > S["new_dur"] - 1:
+            out.append(o)
+            continue
+        if t - o[2] > 0.05:
+            log(f"Dời cảnh trám {o[2]:.1f}s → {t:.1f}s cho khỏi trùng thẻ khuôn đất")
+            o = list(o[:2]) + [round(t, 3)] + list(o[3:])
+        out.append(o)
+        het = t + o[3] + 0.02
+    return out
 
 
 def cho_dat(top, bottom, ft, kmin=0.55):
@@ -753,7 +798,7 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
     if not words and not highlights:
         return []
     s = pnn.specs(highlights, words)
-    c = boi_canh(words, s)
+    c = boi_canh(words, s, S.get("facts"))
     lim = (form_t if form_t is not None else dur) - 0.3
     hat = zlib.crc32((s["street"] + "|" + os.path.basename(S.get("voice") or "") + "|" + str(s["price"])).encode())
     mau = cfg["title"].get("theme", "auto")
@@ -768,6 +813,11 @@ def plan(S, cfg, highlights, base, form_t, tmp, log):
 
     cards, pops, dings = [], [], []
     tend = min(float(cfg["title"].get("duration", 7.5)), max(2.0, lim * 0.3))
+    # lời dẫn dài, chưa nói tới thông số: giữ cảnh mở đầu cho tới lúc đó (mẫu giữ tới 10-11 giây), khỏi trống màn hình
+    dau_ = [h["t"] for h in mgd._said(words, ["area", "dims", "floors", "price", "rooms"], s["area"]) if h["t"] > 1]
+    dau_ += [t for t, _, b in y_noi(words, s, c) if t > tend - 1.5 and b not in ("Ý THÍCH CỦA MÌNH", "VÀO Ở NGAY")]
+    if dau_ and min(dau_) > tend:
+        tend = min(min(dau_) - 0.1, 11.0, lim * 0.35)
     canh = chon_canh(cfg, s, c, c["text"], hat // 2)
     M, day = CANH[canh](v, s, c, tend)
     nhan = " · ".join(x for x in (s["street"], s["district"] or s["ward"]) if x)
@@ -822,7 +872,7 @@ def lam_bia(S, cfg, highlights, path, ft, log):
     from PIL import Image, ImageDraw, ImageFilter
     import numpy as np
     s = pnn.specs(highlights, S["new_words"])
-    c = boi_canh(S["new_words"], s)
+    c = boi_canh(S["new_words"], s, S.get("facts"))
     if not (s["street"] or s["price"]):
         log("Ảnh bìa: chưa biết tên đường và giá nên bỏ qua")
         return False

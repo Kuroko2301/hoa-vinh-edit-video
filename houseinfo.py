@@ -287,6 +287,12 @@ def _ward(text, district):
             if strip_accents(w).lower() in ("quan", "q", "huyen") or w.lower() == street:
                 continue
             return w
+    # dòng mã tin: "... 4 22 6.8 tỷ Phú Thọ Hòa TP HCM ..." (tên phường đứng giữa giá và TP)
+    for m in re.finditer(r"\b(?:tỷ|tỉ|ty)[ \t,-]+((?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*[ \t\n]+){2,4})(?:TP|HCM)\b", text):
+        toks = [t for t in m.group(1).split() if t not in ("TP", "HCM")]
+        name, n = canon_ward(toks)
+        if name and n == len(toks):
+            return name
     return None
 
 
